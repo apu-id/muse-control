@@ -132,9 +132,24 @@ open class SlotActivity : Activity() {
             }
         }
         root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
+        applyCookies(a.id)
         w.loadUrl(HOME)
         handler.removeCallbacks(approve)
         handler.postDelayed(approve, 5000)
+    }
+
+    private fun applyCookies(id: String) {
+        val f = File(filesDir, "cookies_$id")
+        if (!f.exists()) return
+        val result = runCatching {
+            val arr = org.json.JSONArray(Store(this).openText(f.readText()))
+            val cm = CookieManager.getInstance()
+            repeat(arr.length()) { val c = arr.getJSONArray(it); cm.setCookie(c.getString(0), c.getString(1)) }
+            cm.flush()
+            "${arr.length()} cookie diterapkan"
+        }.getOrDefault("Gagal menerapkan cookie")
+        f.delete()
+        Events.add(this, id, "cookie", result)
     }
 
     private fun home() = startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

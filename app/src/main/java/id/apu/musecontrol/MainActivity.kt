@@ -48,6 +48,16 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { stoppedAt = SystemClock.elapsedRealtime(); super.onStop() }
     override fun onResume() { super.onResume(); tick++ }
 
+    private var cookieFor = ""
+
+    private fun move(list: List<Account>, a: Account, step: Int): List<Account> {
+        val i = list.indexOfFirst { it.id == a.id }
+        var j = i + step
+        while (j in list.indices && list[j].pinned != a.pinned) j += step
+        if (i < 0 || j !in list.indices) return list
+        return list.toMutableList().also { java.util.Collections.swap(it, i, j) }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         locked = flag("lock").exists()
@@ -73,6 +83,26 @@ class MainActivity : ComponentActivity() {
         var editing by remember { mutableStateOf<Account?>(null) }
         val events = remember(tick) { Events.read(this) }
 
+        var query by remember { mutableStateOf("") }
+        var filter by remember { mutableStateOf("Semua") }
+        val cookies = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null && cookieFor.isNotEmpty()) message = runCatching {
+                val text = contentResolver.openInputStream(uri)!!.use { String(it.readNBytesCompat(1_000_000)) }
+                val parsed = parseCookies(text, System.currentTimeMillis() / 1000)
+                require(parsed.first.isNotEmpty())
+                val arr = JSONArray(parsed.first.map { JSONArray(listOf(it.first, it.second)) })
+                flag("cookies_$cookieFor").writeText(store.sealText(arr.toString()))
+                Slots.reset(this@MainActivity, cookieFor)
+                "Cookie: ${parsed.first.size} siap, ${parsed.second} dilewati. Buka akunnya, lalu hapus file cookie."
+            }.getOrDefault("Tidak ada cookie yang valid di file itu")
+        }
+        val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri != null) message = runCatching {
+                contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                Backups.enable(this@MainActivity, uri, phrase)
+                "Backup harian aktif"
+            }.getOrDefault("Lokasi ini tidak bisa dipakai untuk backup")
+        }
         fun update(new: List<Account>) { list = new; store.save(new) }
         fun transfer(uri: Uri?, export: Boolean) {
             if (uri == null) return
@@ -114,12 +144,20 @@ class MainActivity : ComponentActivity() {
             Row { Switch(auto, { setFlag("auto_on", it) }); Text("  Auto-approve global") }
             Row { Switch(lock, { setFlag("lock", it) }); Text("  Kunci aplikasi") }
 
-            list.forEach { a ->
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cari akun") })
+            Row {
+                listOf("Semua", "Utama", "Farm", "Bebas").forEach { g ->
+                    TextButton({ filter = g }) { Text(if (filter == g) "[$g]" else g) }
+                }
+            }
+            list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) }
+                .sortedByDescending { it.pinned }.forEach { a ->
                 val status = events.lastOrNull { it[1] == a.id && it[2] == "status" }
                 val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Column(Modifier.weight(1f).clickable { Slots.open(this@MainActivity, a) }) {
-                        Text(a.label, style = MaterialTheme.typography.titleMedium)
+                        Text((if (a.pinned) "📌 " else "") + a.label + " · " + a.group, style = MaterialTheme.typography.titleMedium)
+                        events.lastOrNull { it[1] == a.id && it[2] == "cookie" }?.let { Text("${it[3]} (${it[0]})") }
                         Text(if (status == null) "Belum dicek" else "${status[3]} (${status[0]})")
                         Text("Kuota manual: ${a.quota.ifEmpty { "-" }}%, reset ${a.reset.ifEmpty { "-" }}")
                         if (due) Text("Jadwal reset sudah lewat, perbarui kuota", color = MaterialTheme.colorScheme.error)
@@ -134,6 +172,11 @@ class MainActivity : ComponentActivity() {
                 TextButton({ exporter.launch("muse-control.mcv") }, enabled = phrase.length >= 10) { Text("Ekspor") }
                 TextButton({ importer.launch(arrayOf("*/*")) }, enabled = phrase.isNotEmpty()) { Text("Impor") }
             }
+            Row {
+                TextButton({ backup.launch("muse-control-backup.mcv") }, enabled = phrase.length >= 10) { Text("Aktifkan backup harian") }
+                TextButton({ Backups.disable(this@MainActivity); message = "Backup harian mati" }) { Text("Matikan") }
+            }
+            Text(remember(tick) { Backups.status(this@MainActivity) })
             Text("Log auto-approve")
             events.filter { it[2] == "approve" }.takeLast(20).reversed().forEach { Text("${it[0]}  ${it[3]}") }
         }
@@ -141,23 +184,50 @@ class MainActivity : ComponentActivity() {
         editing?.let { a ->
             var quota by remember(a.id) { mutableStateOf(a.quota) }
             var reset by remember(a.id) { mutableStateOf(a.reset) }
+            var name by remember(a.id) { mutableStateOf(a.label) }
+            var group by remember(a.id) { mutableStateOf(a.group) }
+            var pinned by remember(a.id) { mutableStateOf(a.pinned) }
             val auto = remember(tick) { flag("auto_${a.id}").exists() }
             AlertDialog(onDismissRequest = { editing = null },
                 title = { Text(a.label) },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        OutlinedTextField(name, { name = it }, label = { Text("Label") })
+                        Row {
+                            listOf("Utama", "Farm", "Bebas").forEach { g ->
+                                TextButton({ group = g }) { Text(if (group == g) "[$g]" else g) }
+                            }
+                        }
+                        Row { Switch(pinned, { pinned = it }); Text("  Pin di atas") }
+                        Row {
+                            TextButton({ update(move(list, a, -1)) }) { Text("Naik") }
+                            TextButton({ update(move(list, a, 1)) }) { Text("Turun") }
+                        }
+                        TextButton({ cookieFor = a.id; editing = null; cookies.launch(arrayOf("*/*")) }) { Text("Impor cookie") }
                         OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % (manual)") })
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })
                         Row { Switch(auto, { setFlag("auto_${a.id}", it) }); Text("  Auto-approve akun ini") }
-                        TextButton({ update(list - a); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun") }
+                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun") }
                     }
                 },
                 confirmButton = {
                     TextButton({
-                        update(list.map { if (it.id == a.id) it.copy(quota = quota.trim(), reset = reset.trim()) else it })
+                        update(list.map { if (it.id == a.id) it.copy(label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
+                            quota = quota.trim(), reset = reset.trim()) else it })
                         editing = null
                     }) { Text("Simpan") }
                 })
         }
+    }
+}
+
+private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        val n = read(buffer)
+        if (n < 0) return out.toByteArray()
+        require(out.size() + n <= max)
+        out.write(buffer, 0, n)
     }
 }

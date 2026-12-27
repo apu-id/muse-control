@@ -19,10 +19,18 @@ object Slots {
         am.runningAppProcesses?.filter { it.processName.contains(suffix) }?.forEach { Process.killProcess(it.pid) }
     }
 
+    /** Stops the slot of one account so it starts fresh next time. */
+    fun reset(context: Context, id: String) {
+        if (!clean) { kill(context, ":slot"); clean = true; return }
+        val slot = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == id }?.key ?: return
+        kill(context, ":slot$slot")
+        used.remove(slot)
+    }
+
     fun open(context: Context, a: Account) {
         // After a main-process restart the slot contents are unknown, so reset them all.
         if (!clean) { kill(context, ":slot"); clean = true }
-        val data = a.copy(quota = "", reset = "").json().toString()
+        val data = a.copy(quota = "", reset = "", group = "", pinned = false).json().toString()
         val same = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == a.id }
         var slot = same?.key
         val reuse = same?.value == data

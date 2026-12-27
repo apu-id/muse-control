@@ -54,3 +54,27 @@ let c=b;for(let i=0;i<6&&c.parentElement&&c.innerText.length<60;i++)c=c.parentEl
 const t=c.innerText;if(t.length<60||t.length>1500||deny.test(t))continue;
 b.dataset.mc='1';b.click();return true}return false})()
 """
+
+/** Netscape cookie file to (url, Set-Cookie header) pairs, plus the number of skipped rows. */
+fun parseCookies(text: String, now: Long): Pair<List<Pair<String, String>>, Int> {
+    var skipped = 0
+    val out = mutableListOf<Pair<String, String>>()
+    for (raw in text.lines()) {
+        val httpOnly = raw.startsWith("#HttpOnly_")
+        val line = raw.removePrefix("#HttpOnly_")
+        if (line.isBlank() || line.startsWith("#")) continue
+        val f = line.split("\t")
+        val expiry = f.getOrNull(4)?.toLongOrNull()
+        val host = f[0].removePrefix(".").lowercase()
+        val allowed = listOf("muse.ai", "meta.com", "facebook.com").any { host == it || host.endsWith(".$it") }
+        if (f.size != 7 || expiry == null || !allowed || (expiry != 0L && expiry <= now) ||
+            f[5].isEmpty() || f[5].contains(';') || f[6].contains(';')) { skipped++; continue }
+        var h = "${f[5]}=${f[6]}; Path=${f[2]}"
+        if (f[1].equals("TRUE", true)) h += "; Domain=.$host"
+        if (f[3].equals("TRUE", true)) h += "; Secure"
+        if (httpOnly) h += "; HttpOnly"
+        if (expiry != 0L) h += "; Max-Age=${expiry - now}"
+        out += "https://$host/" to h
+    }
+    return out to skipped
+}
