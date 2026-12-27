@@ -1,0 +1,25 @@
+package id.apu.musecontrol
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class RulesTest {
+    @Test fun vaultRoundTrip() {
+        val sealed = Vault.seal("halo".toByteArray(), "rahasia-panjang".toCharArray())
+        assertEquals("halo", String(Vault.open(sealed, "rahasia-panjang".toCharArray())))
+        assertThrows(Exception::class.java) { Vault.open(sealed, "salah".toCharArray()) }
+    }
+
+    @Test fun proxyParsing() {
+        assertEquals("none", parseProxy("")!!.type)
+        assertEquals(1080, parseProxy("socks5://u:p@host:1080")!!.port)
+        assertNull(parseProxy("host:1080"))
+        assertNull(parseProxy("http://host:70000"))
+    }
+
+    @Test fun denyWords() {
+        val deny = Regex(DENY, RegexOption.IGNORE_CASE)
+        assertTrue(deny.containsMatchIn("Run shell command"))
+        assertTrue(deny.containsMatchIn("Hapus file"))
+    }
+}
