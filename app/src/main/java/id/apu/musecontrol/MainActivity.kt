@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.util.UUID
@@ -63,7 +64,7 @@ class MainActivity : ComponentActivity() {
         locked = flag("lock").exists()
         val store = Store(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = AppColors) {
                 Surface(Modifier.fillMaxSize()) {
                     if (locked) Column(Modifier.systemBarsPadding().padding(16.dp)) {
                         Button({ unlock() }) { Text("Buka kunci") }
@@ -124,61 +125,100 @@ class MainActivity : ComponentActivity() {
         val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { transfer(it, true) }
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { transfer(it, false) }
 
-        Column(Modifier.systemBarsPadding().padding(16.dp).verticalScroll(rememberScrollState())) {
-            OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") })
-            OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(),
-                label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("socks5://user:pass@host:port") })
-            Button({
-                val p = parseProxy(proxy.trim())
-                if (label.isBlank() || p == null) message = "Label atau format proxy salah"
-                else {
-                    val id = UUID.randomUUID().toString().replace("-", "")
-                    update(list + Account(id, label.trim(), p.type, p.host, p.port, p.user, p.pass))
-                    label = ""; proxy = ""; message = ""
-                }
-            }) { Text("Tambah") }
-            Text(message)
+        var showAdd by remember { mutableStateOf(false) }
+        var showSettings by remember { mutableStateOf(false) }
+        Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Muse Control", style = MaterialTheme.typography.headlineMedium)
+            Text("${list.size} akun", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ showAdd = !showAdd }) { Text(if (showAdd) "Tutup" else "Tambah akun") }
+                OutlinedButton({ showSettings = !showSettings }) { Text(if (showSettings) "Tutup pengaturan" else "Pengaturan") }
+            }
+            if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
 
-            val auto = remember(tick) { flag("auto_on").exists() }
-            val lock = remember(tick) { flag("lock").exists() }
-            Row { Switch(auto, { setFlag("auto_on", it) }); Text("  Auto-approve global") }
-            Row { Switch(lock, { setFlag("lock", it) }); Text("  Kunci aplikasi") }
-
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cari akun") })
-            Row {
-                listOf("Semua", "Utama", "Farm", "Bebas").forEach { g ->
-                    TextButton({ filter = g }) { Text(if (filter == g) "[$g]" else g) }
+            if (showAdd) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
+                    OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("socks5://user:pass@host:port") })
+                    Button({
+                        val p = parseProxy(proxy.trim())
+                        if (label.isBlank() || p == null) message = "Label atau format proxy salah"
+                        else {
+                            val id = UUID.randomUUID().toString().replace("-", "")
+                            update(list + Account(id, label.trim(), p.type, p.host, p.port, p.user, p.pass))
+                            label = ""; proxy = ""; message = ""; showAdd = false
+                        }
+                    }) { Text("Simpan akun") }
                 }
             }
-            list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) }
-                .sortedByDescending { it.pinned }.forEach { a ->
-                val status = events.lastOrNull { it[1] == a.id && it[2] == "status" }
-                val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Column(Modifier.weight(1f).clickable { Slots.open(this@MainActivity, a) }) {
-                        Text((if (a.pinned) "📌 " else "") + a.label + " · " + a.group, style = MaterialTheme.typography.titleMedium)
-                        events.lastOrNull { it[1] == a.id && it[2] == "cookie" }?.let { Text("${it[3]} (${it[0]})") }
-                        Text(if (status == null) "Belum dicek" else "${status[3]} (${status[0]})")
-                        Text("Kuota manual: ${a.quota.ifEmpty { "-" }}%, reset ${a.reset.ifEmpty { "-" }}")
-                        if (due) Text("Jadwal reset sudah lewat, perbarui kuota", color = MaterialTheme.colorScheme.error)
+
+            if (showSettings) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val auto = remember(tick) { flag("auto_on").exists() }
+                    val lock = remember(tick) { flag("lock").exists() }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Auto-approve global", Modifier.weight(1f)); Switch(auto, { setFlag("auto_on", it) })
                     }
-                    TextButton({ editing = a }) { Text("Atur") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Kunci aplikasi", Modifier.weight(1f)); Switch(lock, { setFlag("lock", it) })
+                    }
+                    OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("Passphrase (min. 10)") }, visualTransformation = PasswordVisualTransformation())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ exporter.launch("muse-control.mcv") }, enabled = phrase.length >= 10) { Text("Ekspor") }
+                        OutlinedButton({ importer.launch(arrayOf("*/*")) }, enabled = phrase.isNotEmpty()) { Text("Impor") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ backup.launch("muse-control-backup.mcv") }, enabled = phrase.length >= 10) { Text("Backup harian") }
+                        TextButton({ Backups.disable(this@MainActivity); message = "Backup harian mati" }) { Text("Matikan") }
+                    }
+                    Text(remember(tick) { Backups.status(this@MainActivity) }, style = MaterialTheme.typography.bodySmall)
+                    Text("Log auto-approve", style = MaterialTheme.typography.titleSmall)
+                    val log = events.filter { it[2] == "approve" }.takeLast(20).reversed()
+                    if (log.isEmpty()) Text("Belum ada", style = MaterialTheme.typography.bodySmall)
+                    log.forEach { Text("${it[0]}  ${it[3]}", style = MaterialTheme.typography.bodySmall) }
                 }
             }
 
-            OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(),
-                label = { Text("Passphrase (min. 10)") }, visualTransformation = PasswordVisualTransformation())
-            Row {
-                TextButton({ exporter.launch("muse-control.mcv") }, enabled = phrase.length >= 10) { Text("Ekspor") }
-                TextButton({ importer.launch(arrayOf("*/*")) }, enabled = phrase.isNotEmpty()) { Text("Impor") }
+            if (list.isEmpty()) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Belum ada akun", style = MaterialTheme.typography.titleMedium)
+                    Text("Ketuk \"Tambah akun\" untuk mulai.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cari akun") }, singleLine = true)
+                Row { listOf("Semua", "Utama", "Farm", "Bebas").forEach { g -> Chip(g, filter == g) { filter = g } } }
             }
-            Row {
-                TextButton({ backup.launch("muse-control-backup.mcv") }, enabled = phrase.length >= 10) { Text("Aktifkan backup harian") }
-                TextButton({ Backups.disable(this@MainActivity); message = "Backup harian mati" }) { Text("Matikan") }
+
+            val shown = list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) }
+                .sortedByDescending { it.pinned }
+            if (list.isNotEmpty() && shown.isEmpty()) Text("Tidak ada akun yang cocok")
+            shown.forEach { a ->
+                fun last(kind: String) = events.lastOrNull { it[1] == a.id && it[2] == kind }
+                val status = last("status")
+                val exit = last("exit")
+                val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
+                Card(Modifier.fillMaxWidth().clickable { Slots.open(this@MainActivity, a) }) {
+                    Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text((if (a.pinned) "📌 " else "") + a.label, style = MaterialTheme.typography.titleMedium)
+                                Text(a.group, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton({ editing = a }) { Text("Atur") }
+                        }
+                        Text("● " + (status?.let { "${it[3]} · ${it[0]}" } ?: "Belum dicek"), color = statusColor(status?.get(3)))
+                        Text(if (a.type == "none") "Exit: tanpa proxy"
+                            else "Exit: " + (exit?.let { "${it[3]} · ${it[0]}" } ?: "belum dicek"))
+                        Text("Kuota (manual): ${if (a.quota.isEmpty()) "-" else a.quota + "%"} · reset ${a.reset.ifEmpty { "-" }}")
+                        if (due) Text("Jadwal reset sudah lewat", color = MaterialTheme.colorScheme.error)
+                        last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
             }
-            Text(remember(tick) { Backups.status(this@MainActivity) })
-            Text("Log auto-approve")
-            events.filter { it[2] == "approve" }.takeLast(20).reversed().forEach { Text("${it[0]}  ${it[3]}") }
         }
 
         editing?.let { a ->
@@ -207,7 +247,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % (manual)") })
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })
                         Row { Switch(auto, { setFlag("auto_${a.id}", it) }); Text("  Auto-approve akun ini") }
-                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun") }
+                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
                     }
                 },
                 confirmButton = {

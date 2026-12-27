@@ -78,8 +78,10 @@ open class SlotActivity : Activity() {
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { finish(); return }
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
         status = TextView(this).apply { text = a.label; setPadding(24, 8, 24, 8) }
-        root.addView(Button(this).apply { text = "Daftar akun"; setOnClickListener { home() } })
-        root.addView(status)
+        val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(16, 0, 16, 0) }
+        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Akun"; setOnClickListener { home() } })
+        bar.addView(status)
+        root.addView(bar)
         setContentView(root)
         if (a.type == "none") { load(a); return }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
@@ -106,6 +108,7 @@ open class SlotActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 val exit = result.getOrNull()
+                Events.add(this, a.id, "exit", exit ?: "proxy gagal")
                 if (exit == null) status.text = "Proxy mati: halaman tidak dimuat"
                 else { status.text = "${a.label} | exit: $exit"; load(a) }
             }
