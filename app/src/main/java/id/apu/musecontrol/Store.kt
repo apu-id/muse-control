@@ -16,14 +16,16 @@ import javax.crypto.spec.GCMParameterSpec
 data class Account(
     val id: String, val label: String, val type: String = "none",
     val host: String = "", val port: Int = 0, val user: String = "", val pass: String = "",
-    val quota: String = "", val reset: String = ""
+    val quota: String = "", val reset: String = "",
+    val group: String = "Bebas", val pinned: Boolean = false
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("label", label).put("type", type)
-        .put("host", host).put("port", port).put("user", user).put("pass", pass).put("quota", quota).put("reset", reset)
+        .put("host", host).put("port", port).put("user", user).put("pass", pass).put("quota", quota).put("reset", reset).put("group", group).put("pinned", pinned)
     companion object {
         fun from(o: JSONObject) = Account(o.getString("id"), o.getString("label"), o.getString("type"),
             o.getString("host"), o.getInt("port"), o.getString("user"), o.getString("pass"),
-            o.optString("quota"), o.optString("reset"))
+            o.optString("quota"), o.optString("reset"),
+            o.optString("group", "Bebas"), o.optBoolean("pinned"))
     }
 }
 
@@ -41,19 +43,26 @@ class Store(context: Context) {
         return gen.generateKey()
     }
 
-    fun load(): List<Account> {
-        val raw = prefs.getString("data", null) ?: return emptyList()
+    fun sealText(text: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        val out = c.iv + c.doFinal(text.toByteArray())
+        return Base64.encodeToString(out, Base64.NO_WRAP)
+    }
+
+    fun openText(raw: String): String {
         val bytes = Base64.decode(raw, Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        val arr = JSONArray(String(c.doFinal(bytes, 12, bytes.size - 12)))
+        return String(c.doFinal(bytes, 12, bytes.size - 12))
+    }
+
+    fun load(): List<Account> {
+        val arr = JSONArray(openText(prefs.getString("data", null) ?: return emptyList()))
         return List(arr.length()) { Account.from(arr.getJSONObject(it)) }
     }
 
     fun save(list: List<Account>) {
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, key())
-        val out = c.iv + c.doFinal(JSONArray(list.map { it.json() }).toString().toByteArray())
-        prefs.edit().putString("data", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+        prefs.edit().putString("data", sealText(JSONArray(list.map { it.json() }).toString())).apply()
     }
 }

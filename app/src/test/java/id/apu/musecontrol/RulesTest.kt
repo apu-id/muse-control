@@ -17,6 +17,15 @@ class RulesTest {
         assertNull(parseProxy("http://host:70000"))
     }
 
+    @Test fun cookieParsing() {
+        val good = "#HttpOnly_.muse.ai\tTRUE\t/\tTRUE\t0\tsid\tabc"
+        val bad = "evil.com\tFALSE\t/\tTRUE\t0\ta\tb\nrusak"
+        val (ok, skipped) = parseCookies(good + "\n" + bad, 1000)
+        assertEquals(1, ok.size)
+        assertEquals(2, skipped)
+        assertTrue(ok[0].second.contains("HttpOnly"))
+    }
+
     @Test fun denyWords() {
         val deny = Regex(DENY, RegexOption.IGNORE_CASE)
         assertTrue(deny.containsMatchIn("Run shell command"))
