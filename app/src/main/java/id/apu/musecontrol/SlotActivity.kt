@@ -2,7 +2,12 @@ package id.apu.musecontrol
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+import kotlin.random.Random
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -34,9 +39,41 @@ open class SlotActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var accountId = ""
+    private var accountLabel = ""
+
+    private val approve = object : Runnable {
+        override fun run() {
+            val w = web ?: return
+            val on = File(filesDir, "auto_on").exists() && File(filesDir, "auto_$accountId").exists()
+            if (on && onMuse(w.url)) w.evaluateJavascript(approveJs()) {
+                if (it == "true") Events.add(this@SlotActivity, accountId, "approve", accountLabel)
+            }
+            handler.postDelayed(this, Random.nextLong(4000, 9000))
+        }
+    }
+
+    private fun onMuse(url: String?): Boolean {
+        val u = Uri.parse(url ?: return false)
+        return u.scheme == "https" && (u.host == "muse.ai" || u.host?.endsWith(".muse.ai") == true)
+    }
+
+    private fun checkStatus(w: WebView) {
+        val url = w.url ?: return
+        if (url.contains("checkpoint") || url.contains("captcha")) Events.add(this, accountId, "status", "Captcha")
+        else if (!onMuse(url)) Events.add(this, accountId, "status", "Mati")
+        else w.evaluateJavascript("[...document.querySelectorAll('button,a,[role=button]')].some(e=>" +
+            "/^(continue with meta|log ?in|masuk)$/i.test((e.innerText||'').trim()))") {
+            Events.add(this, accountId, "status", if (it == "true") "Mati" else "Hidup")
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val a = Account.from(JSONObject(intent.getStringExtra("account")!!))
+        accountId = a.id
+        accountLabel = a.label
         // Must run before any WebView or CookieManager use in this process.
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { finish(); return }
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
@@ -89,15 +126,21 @@ open class SlotActivity : Activity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
-        w.webViewClient = WebViewClient()
+        w.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                handler.postDelayed({ if (!isDestroyed) checkStatus(view) }, 6000)
+            }
+        }
         root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
         w.loadUrl(HOME)
+        handler.removeCallbacks(approve)
+        handler.postDelayed(approve, 5000)
     }
 
     private fun home() = startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
-    override fun onResume() { super.onResume(); web?.onResume() }
-    override fun onPause() { web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000) }
+    override fun onPause() { handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
 }

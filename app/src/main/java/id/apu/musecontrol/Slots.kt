@@ -22,7 +22,7 @@ object Slots {
     fun open(context: Context, a: Account) {
         // After a main-process restart the slot contents are unknown, so reset them all.
         if (!clean) { kill(context, ":slot"); clean = true }
-        val data = a.json().toString()
+        val data = a.copy(quota = "", reset = "").json().toString()
         val same = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == a.id }
         var slot = same?.key
         val reuse = same?.value == data

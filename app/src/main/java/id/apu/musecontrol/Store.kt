@@ -15,13 +15,15 @@ import javax.crypto.spec.GCMParameterSpec
 /** type is "none", "socks5" or "http". */
 data class Account(
     val id: String, val label: String, val type: String = "none",
-    val host: String = "", val port: Int = 0, val user: String = "", val pass: String = ""
+    val host: String = "", val port: Int = 0, val user: String = "", val pass: String = "",
+    val quota: String = "", val reset: String = ""
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("label", label).put("type", type)
-        .put("host", host).put("port", port).put("user", user).put("pass", pass)
+        .put("host", host).put("port", port).put("user", user).put("pass", pass).put("quota", quota).put("reset", reset)
     companion object {
         fun from(o: JSONObject) = Account(o.getString("id"), o.getString("label"), o.getString("type"),
-            o.getString("host"), o.getInt("port"), o.getString("user"), o.getString("pass"))
+            o.getString("host"), o.getInt("port"), o.getString("user"), o.getString("pass"),
+            o.optString("quota"), o.optString("reset"))
     }
 }
 
