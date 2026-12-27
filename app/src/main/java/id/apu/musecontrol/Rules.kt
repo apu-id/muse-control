@@ -1,0 +1,56 @@
+package id.apu.musecontrol
+
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+/** Export file: "MC1" + salt(16) + iv(12) + AES-GCM ciphertext. */
+object Vault {
+    private fun cipher(mode: Int, pass: CharArray, salt: ByteArray, iv: ByteArray): Cipher {
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(PBEKeySpec(pass, salt, 210_000, 256)).encoded
+        return Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+        }
+    }
+
+    fun seal(data: ByteArray, pass: CharArray): ByteArray {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        return "MC1".toByteArray() + salt + iv + cipher(Cipher.ENCRYPT_MODE, pass, salt, iv).doFinal(data)
+    }
+
+    fun open(file: ByteArray, pass: CharArray): ByteArray {
+        require(file.size > 31 && String(file, 0, 3) == "MC1")
+        return cipher(Cipher.DECRYPT_MODE, pass, file.copyOfRange(3, 19), file.copyOfRange(19, 31))
+            .doFinal(file, 31, file.size - 31)
+    }
+}
+
+data class ProxySpec(val type: String, val host: String = "", val port: Int = 0,
+                     val user: String = "", val pass: String = "")
+
+fun parseProxy(text: String): ProxySpec? {
+    if (text.isEmpty()) return ProxySpec("none")
+    val m = Regex("^(socks5|http)://(?:([^:@]+):([^@]*)@)?([^:/@]+):(\\d{1,5})$").find(text) ?: return null
+    val (type, user, pass, host, port) = m.destructured
+    if (port.toInt() !in 1..65535) return null
+    return ProxySpec(type, host, port.toInt(), user, pass)
+}
+
+/** Cards mentioning these are never auto-approved. A safety net, not a security boundary. */
+const val DENY = "send|kirim|post|publish|delete|remove|hapus|pay|bayar|buy|beli|purchase|order|transfer|" +
+    "shell|command|terminal|execute|run|jalankan|mcp|email|password|token"
+
+/** Clicks one approve button if its card is readable and has no denied word. */
+fun approveJs(): String = """
+(()=>{const deny=/$DENY/i;
+for(const b of document.querySelectorAll('button,[role=button]')){
+if(b.disabled||b.dataset.mc||!/^(approve|allow|setujui|izinkan)$/i.test((b.innerText||'').trim()))continue;
+let c=b;for(let i=0;i<6&&c.parentElement&&c.innerText.length<60;i++)c=c.parentElement;
+const t=c.innerText;if(t.length<60||t.length>1500||deny.test(t))continue;
+b.dataset.mc='1';b.click();return true}return false})()
+"""
