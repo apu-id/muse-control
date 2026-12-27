@@ -1,0 +1,57 @@
+package id.apu.musecontrol
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** type is "none", "socks5" or "http". */
+data class Account(
+    val id: String, val label: String, val type: String = "none",
+    val host: String = "", val port: Int = 0, val user: String = "", val pass: String = ""
+) {
+    fun json(): JSONObject = JSONObject().put("id", id).put("label", label).put("type", type)
+        .put("host", host).put("port", port).put("user", user).put("pass", pass)
+    companion object {
+        fun from(o: JSONObject) = Account(o.getString("id"), o.getString("label"), o.getString("type"),
+            o.getString("host"), o.getInt("port"), o.getString("user"), o.getString("pass"))
+    }
+}
+
+/** Account list, AES-GCM encrypted with a Keystore key. Used by the main process only. */
+class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("accounts", Context.MODE_PRIVATE)
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey("mc", null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder("mc", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        return gen.generateKey()
+    }
+
+    fun load(): List<Account> {
+        val raw = prefs.getString("data", null) ?: return emptyList()
+        val bytes = Base64.decode(raw, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
+        val arr = JSONArray(String(c.doFinal(bytes, 12, bytes.size - 12)))
+        return List(arr.length()) { Account.from(arr.getJSONObject(it)) }
+    }
+
+    fun save(list: List<Account>) {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        val out = c.iv + c.doFinal(JSONArray(list.map { it.json() }).toString().toByteArray())
+        prefs.edit().putString("data", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+    }
+}
