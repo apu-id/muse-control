@@ -64,3 +64,36 @@
 - [ ] Token salah/port salah + Tolak jika exit gagal ON: halaman diblokir, tidak direct.
 - [ ] Matikan server WS tengah sesi: request gagal, halaman tertutup (mode ketat).
 - [ ] Log ekspor tidak memuat token (?k=***).
+
+## QC audit swarm (0.7.0.0.2-beta, ditahan)
+
+Catat tiap tes: versi, akun (label saja), exit, jam, hasil PASS/FAIL,
+screenshot bila FAIL. Bug flaky: ulangi 5 kali, catat repro rate
+(mis. 2/5), lolos hanya bila 5/5 benar.
+
+- [ ] Isolasi: login A dan B, pindah bolak-balik 5 kali; identitas,
+  avatar, quota, dan log tidak tertukar (5/5).
+- [ ] Fail-exit: proxy port salah + "Blokir halaman kalau proxy gagal"
+  ON; halaman diblokir, tidak ada koneksi direct (cek log/PCAPdroid).
+- [ ] Login persist: login, tutup Recents, buka lagi; tetap login.
+  Force-stop app, buka lagi; tetap login, status Hidup + jam verifikasi.
+- [ ] Quota: Buka Usage; persen/reset/tier kartu cocok dengan halaman
+  Settings → Usage. Belum dibuka: kartu "belum terbaca", tanpa persen.
+- [ ] Avatar: animasi/video hanya jalan di kartu terlihat, kartu lain
+  poster statis; scroll 5 kali tidak restart/jank; format bergerak
+  tidak ketimpa statis.
+- [ ] Cek video: antrean timeout/cancel; Batal cek tercatat
+  "dibatalkan", hasil final persisten sesudah app ditutup, tidak ada
+  kirim ulang pesan/tes. PASS video hanya bila video benar-benar jadi
+  dan bisa diputar; 403 = berhenti, tidak retry.
+- [ ] Bukti jalur: log avatar/quota/WebView menyebut exit + tipe proxy
+  akun itu; token/cookie tidak muncul di log ekspor.
+- [ ] Updater: rilis lebih tua/sama ditolak; .sha256 salah = berhenti,
+  installer tidak dibuka; update normal data/sesi utuh.
+- [ ] Ekspor/impor: dialog konfirmasi menyebut akun baru vs ditimpa;
+  batal = tidak ada yang berubah; impor benar: quota/hasil cek/avatar
+  pindah, sesi login utuh, passphrase salah ditolak.
+- [ ] UI kartu: tinggi kartu + posisi tombol stabil antar state
+  (quota terbaca/belum, error, cek jalan); Buka lebar di bawah,
+  tombol 48dp, teks status tidak menggeser layout (5/5 buka-tutup).
+- [ ] Log: ukuran dibatasi, ekspor log tanpa password/cookie/token/OTP.
