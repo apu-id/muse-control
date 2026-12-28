@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -135,11 +136,64 @@ class MainActivity : ComponentActivity() {
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { transfer(it, false) }
 
         val view = LocalView.current
+        val clipboard = LocalClipboardManager.current
+        fun pasteProxy(set: (String) -> Unit) { clipboard.getText()?.text?.let(set) }
+        fun proxyHint(text: String): String = when {
+            text.isBlank() -> "Tempel URL utuh; panjang token tampil di sini"
+            text.trim() == "-" -> "Proxy dihapus"
+            else -> parseProxy(text)?.let { proxySummary(it) + " — cek tokenLen utuh sebelum simpan" } ?: "Format proxy salah"
+        }
         var byRecent by remember { mutableStateOf(false) }
         var statusFilter by remember { mutableStateOf<String?>(null) }
         val statuses = events.filter { it[2] == "status" }.associate { it[1] to it[3] }
         var showAdd by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
+        var release by remember { mutableStateOf<ReleaseInfo?>(null) }
+        var updateMsg by remember { mutableStateOf("") }
+        var updateBusy by remember { mutableStateOf(false) }
+        var updateProgress by remember { mutableFloatStateOf(-1f) }
+        val currentVer = remember { Updater.currentVersion(this@MainActivity) }
+        fun checkUpdate(manual: Boolean) {
+            if (updateBusy) return
+            updateBusy = true
+            if (manual) updateMsg = "Mengecek update…"
+            Thread {
+                val r = runCatching { Updater.fetchLatest() }.getOrNull()
+                runOnUiThread {
+                    updateBusy = false
+                    when {
+                        r == null -> if (manual) updateMsg = "Belum ada rilis / gagal cek update"
+                        compareVersions(r.version, currentVer) > 0 -> {
+                            release = r
+                            updateMsg = "Update ${r.version} tersedia"
+                        }
+                        else -> if (manual) updateMsg = "Sudah versi terbaru ($currentVer)"
+                    }
+                }
+            }.start()
+        }
+        fun downloadUpdate() {
+            val r = release ?: return
+            if (!Updater.canInstall(this@MainActivity)) {
+                updateMsg = "Izinkan install dari Muse Control dulu, lalu ketuk lagi"
+                Updater.requestInstallPermission(this@MainActivity)
+                return
+            }
+            updateBusy = true; updateProgress = 0f; updateMsg = "Mengunduh ${r.version}…"
+            Thread {
+                val apk = runCatching {
+                    Updater.download(this@MainActivity, r) { p ->
+                        runOnUiThread { updateProgress = p }
+                    }
+                }.getOrNull()
+                runOnUiThread {
+                    updateBusy = false; updateProgress = -1f
+                    if (apk == null) updateMsg = "Unduhan gagal, coba lagi"
+                    else { updateMsg = "Membuka installer…"; Updater.install(this@MainActivity, apk) }
+                }
+            }.start()
+        }
+        LaunchedEffect(Unit) { checkUpdate(manual = false) }
         Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Muse Control", style = MaterialTheme.typography.headlineMedium)
@@ -150,13 +204,30 @@ class MainActivity : ComponentActivity() {
                 TextButton({ logFor = "" }) { Text("Log") }
             }
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
+            release?.let { r ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Update tersedia: ${r.version}", style = MaterialTheme.typography.titleMedium)
+                        Text("Versi sekarang $currentVer", style = MaterialTheme.typography.bodySmall)
+                        if (r.notes.isNotEmpty()) Text(r.notes, style = MaterialTheme.typography.bodySmall)
+                        if (updateBusy && updateProgress >= 0f) LinearProgressIndicator(
+                            progress = { updateProgress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ downloadUpdate() }, enabled = !updateBusy) { Text("Unduh & install") }
+                            TextButton({ release = null }) { Text("Nanti") }
+                        }
+                    }
+                }
+            }
 
             AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
                     OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 3,
                         visualTransformation = MaskProxyPassword,
-                        label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("wss://host/ws?k=token") })
+                        label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("wss://host/ws?k=token") },
+                        supportingText = { Text(proxyHint(proxy)) })
+                    TextButton({ pasteProxy { proxy = it } }) { Text("Tempel dari clipboard") }
                     Button({
                         val p = parseProxy(proxy.trim())
                         if (label.isBlank() || p == null) message = "Label atau format proxy salah"
@@ -190,6 +261,13 @@ class MainActivity : ComponentActivity() {
                         TextButton({ Backups.disable(this@MainActivity); message = "Backup harian mati" }) { Text("Matikan") }
                     }
                     Text(remember(tick) { Backups.status(this@MainActivity) }, style = MaterialTheme.typography.bodySmall)
+                    Text("Update aplikasi", style = MaterialTheme.typography.titleSmall)
+                    Text("Versi $currentVer", style = MaterialTheme.typography.bodySmall)
+                    if (updateMsg.isNotEmpty()) Text(updateMsg, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ checkUpdate(manual = true) }, enabled = !updateBusy) { Text("Cek update") }
+                        if (release != null) Button({ downloadUpdate() }, enabled = !updateBusy) { Text("Unduh & install") }
+                    }
                     Text("Log auto-approve", style = MaterialTheme.typography.titleSmall)
                     val log = events.filter { it[2] == "approve" }.takeLast(20).reversed()
                     if (log.isEmpty()) Text("Belum ada", style = MaterialTheme.typography.bodySmall)
@@ -270,17 +348,18 @@ class MainActivity : ComponentActivity() {
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         OutlinedTextField(name, { name = it }, label = { Text("Label") })
-                        Text("Proxy saat ini: " + if (a.type == "none") "tanpa" else "${a.type}://${a.host}:${a.port}" +
-                            (if (a.type == "ws" || a.type == "wss") a.path else "") + if (a.user.isEmpty()) "" else " (pakai login)")
+                        Text("Proxy saat ini: " + proxySummary(a))
                         OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword,
                             label = { Text("Proxy baru") },
-                            supportingText = { Text(if (proxyError) "Format salah" else "Kosong = tetap, - = tanpa proxy") })
+                            supportingText = { Text(if (proxyError) "Format salah" else if (newProxy.isBlank()) "Kosong = tetap, - = tanpa proxy" else proxyHint(newProxy)) })
+                        TextButton({ pasteProxy { newProxy = it; proxyError = false } }) { Text("Tempel proxy dari clipboard") }
                         val spare = parseProxy(a.backup)?.takeIf { it.type != "none" }
                         Text("Cadangan saat ini: " + (spare?.let { "${it.type}://${it.host}:${it.port}" } ?: "tidak ada"))
                         OutlinedTextField(newBackup, { newBackup = it; backupError = false }, isError = backupError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword, label = { Text("Proxy cadangan baru") },
-                            supportingText = { Text(if (backupError) "Format salah atau belum ada proxy utama" else "Kosong = tetap, - = hapus") })
+                            supportingText = { Text(if (backupError) "Format salah atau belum ada proxy utama" else if (newBackup.isBlank()) "Kosong = tetap, - = hapus" else proxyHint(newBackup)) })
+                        TextButton({ pasteProxy { newBackup = it; backupError = false } }) { Text("Tempel cadangan dari clipboard") }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Tolak jika exit gagal", Modifier.weight(1f)); Switch(strict, { strict = it })
                         }

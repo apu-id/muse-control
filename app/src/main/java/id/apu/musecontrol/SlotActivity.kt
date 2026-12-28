@@ -172,7 +172,7 @@ open class SlotActivity : Activity() {
             })
         forwarder = f
         f.start()
-        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy ${a.type}")
+        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a))
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
         ProxyController.getInstance().setProxyOverride(config, mainExecutor) { check(a, f) }
     }

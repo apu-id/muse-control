@@ -6,7 +6,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.net.URLEncoder
 import java.security.SecureRandom
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -33,7 +32,7 @@ object WsTunnel {
                 ssl.startHandshake(); ssl
             } else raw
             val key = Base64.encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)
-            val q = if (p.pass.isEmpty()) "" else "?k=" + URLEncoder.encode(p.pass, "UTF-8")
+            val q = if (p.pass.isEmpty()) "" else "?k=" + percentEncode(p.pass)
             val hostHdr = if (p.port == 443 || p.port == 80) p.host else "${p.host}:${p.port}"
             sock.getOutputStream().write(
                 ("GET ${p.path}$q HTTP/1.1\r\nHost: $hostHdr\r\nUpgrade: websocket\r\n" +
