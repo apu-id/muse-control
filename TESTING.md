@@ -58,3 +58,9 @@
 - [ ] Filter Hidup/Mati/Captcha, "Terakhir dibuka", dan "Hapus filter" benar; pin tetap di atas.
 - [ ] Haptik terasa ringan. Daftar 80 akun tetap lancar digulir.
 - [ ] Ulang tes mode ketat: port salah tetap "Diblokir".
+
+## 0.6.1-beta WSS
+- [ ] Proxy akun wss://host/ws?k=token benar: exit sesuai negara server, login tetap.
+- [ ] Token salah/port salah + Tolak jika exit gagal ON: halaman diblokir, tidak direct.
+- [ ] Matikan server WS tengah sesi: request gagal, halaman tertutup (mode ketat).
+- [ ] Log ekspor tidak memuat token (?k=***).
