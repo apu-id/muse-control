@@ -24,6 +24,7 @@ class RulesTest {
         assertTrue(compareVersions("0.6.3", "0.6.4") < 0)
         assertTrue(compareVersions("0.7.0.0.1-beta", "0.7.0-beta") > 0)
         assertTrue(compareVersions("0.7.0.0.2-beta", "0.7.0.0.1-beta") > 0)
+        assertTrue(compareVersions("0.7.0.0.3-beta", "0.7.0.0.2-beta") > 0)
     }
 
     @Test fun updaterAntiDowngradeDanSha() {
@@ -165,6 +166,20 @@ class RulesTest {
         val ui = UiListState("muse", "Utama", "Hidup", true)
         assertEquals(ui, UiListState.decode(ui.encode()))
         assertEquals(UiListState(query = "x"), UiListState.decode("x\tNgawur\tNgawur\t9"))
+    }
+
+    @Test fun probeHealthDanAlasanKuota() {
+        // Probe health harus baca data balik: baris status HTTP valid saja.
+        assertTrue(probeResponseOk("HTTP/1.1 200 OK"))
+        assertTrue(probeResponseOk("HTTP/1.0 301 Moved Permanently"))
+        assertFalse(probeResponseOk(""))
+        assertFalse(probeResponseOk("bukan http"))
+        assertFalse(probeResponseOk("HTTP/2 200"))
+        // Kode internal kuota tidak tampil ke user.
+        assertFalse(quotaReasonLabel("belum-buka-usage").contains("belum-buka"))
+        assertFalse(quotaReasonLabel("label-tidak-ketemu").contains("label-tidak"))
+        assertFalse(quotaReasonLabel("host-salah-contoh").contains("host-salah"))
+        assertTrue(quotaReasonLabel("belum-buka-usage").contains("Usage"))
     }
 
     @Test fun logRedactionFixtureRahasia() {
