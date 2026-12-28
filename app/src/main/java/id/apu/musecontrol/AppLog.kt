@@ -9,9 +9,15 @@ import java.time.format.DateTimeFormatter
 /** Safety net only: callers must pass fixed messages, never URLs, exception messages or user data. */
 fun redact(text: String): String = text
     .replace(Regex("\\s+"), " ")
+    // Email, JWT, Bearer/Basic, header cookie/authorization utuh.
+    .replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"), "***@***")
+    .replace(Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "***")
+    .replace(Regex("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._+/=-]+"), "$1 ***")
+    .replace(Regex("(?i)\\b(cookie|set-cookie|authorization)\\s*:\\s*[^ ]+(\\s*[^ ]+)*"), "$1: ***")
     .replace(Regex("://[^/@ ]+@"), "://***@")
-    .replace(Regex("([?&]k=)[^& ]+"), "$1***")
-    .replace(Regex("(?i)(password|passwd|pass|token(?!Len)|login(?!Len)|cookie|otp|secret|authorization|session|sid) ?[=:].*"), "$1=***")
+    // Semua parameter query URL, bukan cuma k=.
+    .replace(Regex("([?&][A-Za-z0-9_-]+=)[^& ]+"), "$1***")
+    .replace(Regex("(?i)(password|passwd|pass|token(?!Len)|login(?!Len)|cookie|otp|secret|authorization|session|sid|api[_-]?key|access[_-]?token|refresh[_-]?token) ?[=:].*"), "$1=***")
     .replace(Regex("[A-Za-z0-9_+/=.\\-]{32,}"), "***")
     .replace(Regex("\\b\\d{6,8}\\b"), "***")
 

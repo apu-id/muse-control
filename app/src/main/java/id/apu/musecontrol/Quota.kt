@@ -110,3 +110,25 @@ if(best)return JSON.stringify({ok:1,text:best.slice(0,800)});
 return JSON.stringify({ok:0,reason:onUsage?'label-tidak-ketemu':'belum-buka-usage'});
 }catch(e){return JSON.stringify({ok:0,reason:'js-error'})}})()
 """.trimIndent()
+
+/**
+ * Navigasi Settings -> Usage atas tap user (tombol Buka Usage).
+ * Klik elemen berlabel settings/pengaturan, lalu usage/kuota bila tampil.
+ * Balik kode: usage-terbuka / klik-usage / klik-settings / settings-tidak-ketemu.
+ */
+val USAGE_NAV_JS = """
+(()=>{try{
+const els=[...document.querySelectorAll('button,a,[role=button],[role=menuitem],[role=tab]')]
+  .filter(e=>e.getClientRects().length);
+const name=e=>((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')).trim().toLowerCase();
+const path=(location.pathname||'').toLowerCase();
+const usage=els.find(e=>/^(usage|kuota|penggunaan|quota)$/.test(name(e)))
+  ||els.find(e=>/\b(usage|kuota|penggunaan)\b/.test(name(e))&&name(e).length<40);
+if(usage&&!/usage|quota/.test(path)){usage.click();return 'klik-usage';}
+if(/settings|usage|quota|billing|plan/.test(path))return usage?'usage-terbuka':'di-settings';
+const settings=els.find(e=>/^(settings|pengaturan)$/.test(name(e)))
+  ||els.find(e=>/\b(settings|pengaturan)\b/.test(name(e))&&name(e).length<40);
+if(settings){settings.click();return 'klik-settings';}
+return 'settings-tidak-ketemu';
+}catch(e){return 'js-error'}})()
+""".trimIndent()

@@ -28,6 +28,9 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 
 val AppColors = darkColorScheme(
     primary = Color(0xFFFFB59B), onPrimary = Color(0xFF4A1700),
@@ -44,6 +47,20 @@ val AppColors = darkColorScheme(
     outline = Color(0xFF554E66), outlineVariant = Color(0xFF373243),
     error = Color(0xFFFF9D94), onError = Color(0xFF5A0F0A)
 )
+object Space { val xs=4.dp; val sm=8.dp; val md=12.dp; val lg=16.dp; val xl=24.dp }
+val CardRadius = 18.dp
+val ButtonRadius = 12.dp
+
+@Composable fun QuotaBar(fraction: Float?, error: Boolean = false) {
+    // Statis: tidak animasi dari nol tiap kartu dibuka; null = track netral.
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
+        .background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (fraction != null) Box(Modifier.fillMaxWidth(fraction.coerceIn(0f,1f)).fillMaxHeight()
+            .clip(RoundedCornerShape(50))
+            .background(if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary))
+    }
+}
+
 val AppShapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))
 val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0xFF2A2438), Color(0xFF17352B)))
@@ -54,7 +71,10 @@ fun statusColor(status: String?) = when (status) {
 }
 
 @Composable fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(selected, onClick, { Text(text, maxLines = 1) }, shape = RoundedCornerShape(50),
+    FilterChip(selected, onClick, { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = Modifier.heightIn(min = 48.dp)
+            .semantics { contentDescription = "Filter $text" + if (selected) ", dipilih" else "" },
+        shape = RoundedCornerShape(50),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer))
@@ -91,15 +111,23 @@ fun accountInitials(label: String): String {
     return if (digit != null && clean.any { it.isLetter() }) "$letter$digit" else letter
 }
 
-@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null, size: androidx.compose.ui.unit.Dp = 56.dp) {
+@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null, animate: Boolean = true, size: androidx.compose.ui.unit.Dp = 56.dp) {
     val accent = accountAccent(accountId)
-    Box(Modifier.size(size), contentAlignment = Alignment.BottomEnd) {
+    Box(Modifier.size(size).semantics { contentDescription = "Avatar $label, status ${status ?: "belum dicek"}" }, contentAlignment = Alignment.BottomEnd) {
         Box(Modifier.size(size).clip(CircleShape)
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center) {
-            if (video != null) {
+            if (video != null && animate) {
+                // Key per file: scroll/recompose tidak restart video yang sama;
+                // dispose menghentikan pemutar agar tidak bocor.
+                androidx.compose.runtime.key(video.absolutePath, video.lastModified()) {
+                var player: VideoView? = null
+                DisposableEffect(video.absolutePath) {
+                    onDispose { runCatching { player?.stopPlayback() } }
+                }
                 AndroidView(factory = { ctx -> VideoView(ctx).apply {
+                    player = this
                     contentDescription = "Avatar $label"
                     setVideoPath(video.absolutePath)
                     setOnPreparedListener { mp ->
@@ -108,8 +136,9 @@ fun accountInitials(label: String): String {
                         start()
                     }
                 } }, modifier = Modifier.fillMaxSize())
+                }
             }
-            else if (animated != null) {
+            else if (animated != null && animate) {
                 DisposableEffect(animated) { animated.start(); onDispose { animated.stop() } }
                 AndroidView(factory = { ctx -> ImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP

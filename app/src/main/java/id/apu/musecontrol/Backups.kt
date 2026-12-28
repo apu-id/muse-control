@@ -3,7 +3,6 @@ package id.apu.musecontrol
 import android.content.Context
 import android.net.Uri
 import androidx.work.*
-import org.json.JSONArray
 import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 
@@ -29,7 +28,9 @@ object Backups {
         val uri = p.getString("uri", null) ?: return true
         val ok = runCatching {
             val store = Store(c)
-            val data = JSONArray(store.load().map { it.json() }).toString().toByteArray()
+            // Format sama dengan ekspor manual: + quota/hasil cek/avatar,
+            // tanpa cookie/sesi login.
+            val data = Transfer.build(c, store.load())
             val sealed = Vault.seal(data, store.openText(p.getString("phrase", null)!!).toCharArray())
             c.contentResolver.openOutputStream(Uri.parse(uri), "wt")!!.use { it.write(sealed) }
         }.isSuccess

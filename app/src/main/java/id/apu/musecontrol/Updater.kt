@@ -34,6 +34,19 @@ fun compareVersions(a: String, b: String): Int {
     return 0
 }
 
+/** Anti-downgrade: hanya rilis yang benar-benar lebih baru yang boleh jalan. */
+fun isNewerRelease(release: String, current: String): Boolean =
+    compareVersions(release, current) > 0
+
+/** Ambil hash dari isi file .sha256 ("<hex>  nama.apk"); null bila tidak valid. */
+fun parseSha256(text: String): String? =
+    text.trim().split(Regex("\\s+")).firstOrNull()?.lowercase()
+        ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+
+fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it) }
+
 object Updater {
     private const val API = "https://api.github.com/repos/apute098/muse-multi/releases/latest"
 
@@ -79,40 +92,62 @@ object Updater {
         )
     }
 
-    /** Blocking download with progress 0f..1f (-1f = unknown). Verifies size + SHA-256 when published. */
+    /**
+     * Blocking download with progress 0f..1f (-1f = unknown).
+     * Anti-downgrade: rilis lebih tua/sama ditolak sebelum unduh.
+     * Bila asset .sha256 ada, verifikasi WAJIB: gagal ambil/hash tidak
+     * cocok = berhenti, file parsial dihapus, installer tidak dibuka.
+     */
     fun download(c: Context, r: ReleaseInfo, onProgress: (Float) -> Unit): File {
+        val current = currentVersion(c)
+        require(isNewerRelease(r.version, current)) {
+            "downgrade-ditolak: rilis ${r.version} tidak lebih baru dari $current"
+        }
         val dir = File(c.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, "muse-control-${r.version}.apk")
         val tmp = File(dir, "download.part")
-        val conn = get(r.apkUrl)
-        require(conn.responseCode == 200) { "http ${conn.responseCode}" }
-        val total = if (r.apkSize > 0) r.apkSize else conn.contentLengthLong
-        var done = 0L
-        conn.inputStream.use { input ->
-            tmp.outputStream().use { output ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    output.write(buf, 0, n); done += n
-                    onProgress(if (total > 0) done.toFloat() / total else -1f)
+        try {
+            val conn = get(r.apkUrl)
+            require(conn.responseCode == 200) { "http ${conn.responseCode}" }
+            val total = if (r.apkSize > 0) r.apkSize else conn.contentLengthLong
+            var done = 0L
+            conn.inputStream.use { input ->
+                tmp.outputStream().use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n); done += n
+                        onProgress(if (total > 0) done.toFloat() / total else -1f)
+                    }
                 }
             }
-        }
-        if (r.apkSize > 0) require(done == r.apkSize) { "ukuran" }
-        if (r.shaUrl != null) {
-            val expected = get(r.shaUrl).inputStream.bufferedReader().use { it.readText() }
-                .trim().split(Regex("\\s+")).firstOrNull()?.lowercase()
-            val digest = MessageDigest.getInstance("SHA-256")
-            tmp.inputStream().use { input ->
-                val buf = ByteArray(64 * 1024)
-                while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+            if (r.apkSize > 0) require(done == r.apkSize) { "ukuran unduhan tidak cocok" }
+            if (r.shaUrl != null) {
+                val shaConn = get(r.shaUrl)
+                require(shaConn.responseCode == 200) {
+                    "sha256-gagal-diambil: http ${shaConn.responseCode}, update berhenti"
+                }
+                val expected = parseSha256(
+                    shaConn.inputStream.bufferedReader().use { it.readText() })
+                require(expected != null) { "sha256-tidak-valid, update berhenti" }
+                val digest = MessageDigest.getInstance("SHA-256")
+                tmp.inputStream().use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                require(expected == actual) {
+                    "sha256-tidak-cocok: APK tidak sesuai rilis, update berhenti"
+                }
             }
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            require(expected == actual) { "sha256" }
+            if (out.exists()) out.delete()
+            require(tmp.renameTo(out)) { "gagal menyimpan APK" }
+            return out
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
         }
-        tmp.renameTo(out)
-        return out
     }
 
     fun canInstall(c: Context): Boolean = c.packageManager.canRequestPackageInstalls()

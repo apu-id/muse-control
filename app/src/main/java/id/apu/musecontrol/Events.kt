@@ -7,8 +7,8 @@ import java.time.format.DateTimeFormatter
 
 /** Append-only log shared by all processes: time, account id, kind, value. */
 object Events {
-    fun add(c: Context, id: String, kind: String, value: String) {
-        val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+    fun add(c: Context, id: String, kind: String, value: String, at: String? = null) {
+        val time = at ?: LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
         AppLog.locked(c) {
             val f = File(c.filesDir, "events.log")
             f.appendText("$time\t$id\t$kind\t${value.replace(Regex("\\s"), " ")}\n")

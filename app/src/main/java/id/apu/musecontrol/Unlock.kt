@@ -19,6 +19,11 @@ object UnlockQueue {
     }
     fun peek(c: Context): String? =
         runCatching { file(c).readLines().firstOrNull { it.isNotBlank() } }.getOrNull()
+    fun ids(c: Context): List<String> =
+        runCatching { file(c).readLines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
+    /** Umur file antrian; pop/set menulis ulang, jadi antrian hidup umurnya muda. */
+    fun ageMs(c: Context): Long =
+        file(c).takeIf { it.isFile }?.let { System.currentTimeMillis() - it.lastModified() } ?: 0L
     fun pop(c: Context, id: String) {
         val rest = runCatching { file(c).readLines() }.getOrDefault(emptyList())
             .filter { it.isNotBlank() && it != id }
@@ -57,6 +62,10 @@ object UnlockStateStore {
             }
 }
 
+/** Antrian macet: tua dan belum ada hasil final (pop saat final). Murni buat test. */
+fun staleQueueIds(ids: List<String>, ageMs: Long): List<String> =
+    if (ageMs > 15 * 60_000L) ids.distinct() else emptyList()
+
 /** Label hasil per akun buat kartu. Kode saja, isi chat tidak pernah disimpan/di-log. */
 fun unlockLabel(code: String): String = when (code) {
     "bisa" -> "Video bisa"
@@ -70,6 +79,7 @@ fun unlockLabel(code: String): String = when (code) {
     "kirim-gagal" -> "Cek video: kirim gagal"
     "belum-jelas" -> "Belum diketahui"
     "jalan" -> "Cek video jalan…"
+    "dibatalkan" -> "Cek video dibatalkan"
     else -> "Cek video: $code"
 }
 

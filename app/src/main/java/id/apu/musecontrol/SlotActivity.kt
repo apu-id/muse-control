@@ -60,6 +60,8 @@ open class SlotActivity : Activity() {
     // Unlock video adaptif per akun: fase 0 diam, 1 kirim pesan, 2 tunggu balasan,
     // 3 kirim tes, 4 tunggu hasil. Tiap pesan dikirim sekali; gagal = berhenti.
     private var unlockMode = false
+    private var usageMode = false
+    private var usageNavTries = 0
     private var unlockPhase = 0
     private var unlockTries = 0
     private var unlockDeadline = 0L
@@ -127,6 +129,7 @@ open class SlotActivity : Activity() {
     private fun captureAvatar(w: WebView) {
         val now = System.currentTimeMillis()
         if (Avatars.recentlyChecked(applicationContext, accountId) && now - lastAvatarAt < 3_600_000) return
+        lastHost = Uri.parse(w.url ?: "").host?.lowercase() ?: lastHost
         if (!onMuse(w.url)) return
         // Ronde baru sesudah jeda: avatar SPA bisa baru render belakangan
         // (kasus kandidat-0-dari-0), tanpa navigasi/scroll paksa chat user.
@@ -148,7 +151,7 @@ open class SlotActivity : Activity() {
         runCatching {
             w.evaluateJavascript(AVATAR_JS) { result ->
                 val code = (result ?: "null").trim('"')
-                    .replace(Regex("[^A-Za-z0-9-]"), "").take(60).ifEmpty { "kosong" }
+                    .replace(Regex("[^A-Za-z0-9.-]"), "").take(60).ifEmpty { "kosong" }
                 AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar js: $code")
             }
         }.onFailure {
@@ -165,9 +168,16 @@ open class SlotActivity : Activity() {
 
     private var lastQuotaAt = 0L
     /** Quota dari Settings/Usage akun ini sendiri; tanpa navigasi paksa. */
-    private fun captureQuota(w: WebView) {
+    private fun captureQuota(w: WebView, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - lastQuotaAt < 15_000 || !onMuse(w.url)) return
+        if (!force && now - lastQuotaAt < 15_000) return
+        if (force && now - lastQuotaAt < 2_000) return
+        if (!onMuse(w.url)) {
+            if (usageMode) AppLog.add(applicationContext, "WARN", "quota", accountId,
+                "quota belum terbaca: host-salah-" +
+                    (Uri.parse(w.url ?: "").host ?: "kosong"))
+            return
+        }
         lastQuotaAt = now
         runCatching {
             w.evaluateJavascript(QUOTA_JS) { raw ->
@@ -181,7 +191,7 @@ open class SlotActivity : Activity() {
                             QuotaCache.save(applicationContext, accountId,
                                 q.copy(checkedAt = System.currentTimeMillis()))
                             AppLog.add(applicationContext, "INFO", "quota", accountId,
-                                "quota terbaca ${q.percentUsed}% terpakai")
+                                "quota terbaca ${q.percentUsed}% terpakai, exit ${lastExit ?: "belum dicek"}, proxy ${account.type}")
                         } else {
                             QuotaCache.saveReason(applicationContext, accountId, "persen-tidak-ketemu")
                             AppLog.add(applicationContext, "WARN", "quota", accountId,
@@ -189,7 +199,7 @@ open class SlotActivity : Activity() {
                         }
                     } else {
                         val reason = o.optString("reason", "label-tidak-ketemu")
-                        if (reason != "belum-buka-usage") {
+                        if (reason != "belum-buka-usage" || usageMode) {
                             QuotaCache.saveReason(applicationContext, accountId, reason)
                             AppLog.add(applicationContext, "WARN", "quota", accountId,
                                 "quota belum terbaca: $reason")
@@ -198,6 +208,32 @@ open class SlotActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Buka Usage atas tap user: klik Settings lalu Usage, capture sesudahnya. */
+    private val usageNav = object : Runnable {
+        override fun run() {
+            val w = web ?: return
+            if (!usageMode || usageNavTries >= 12) return
+            usageNavTries++
+            if (!onMuse(w.url)) { handler.postDelayed(this, 3000); return }
+            w.evaluateJavascript(USAGE_NAV_JS) { raw ->
+                val code = (raw ?: "").trim('"')
+                AppLog.add(applicationContext, "INFO", "quota", accountId,
+                    "buka usage: $code")
+                captureQuota(w, force = true)
+                if (code == "usage-terbuka") {
+                    handler.postDelayed({ captureQuota(w, force = true) }, 2500)
+                    usageMode = false
+                } else handler.postDelayed(this, 3000)
+            }
+        }
+    }
+    private fun startUsageNav() {
+        if (!usageMode) return
+        usageNavTries = 0
+        handler.removeCallbacks(usageNav)
+        handler.postDelayed(usageNav, 1500)
     }
 
     inner class AvatarBridge {
@@ -212,7 +248,7 @@ open class SlotActivity : Activity() {
             runCatching {
                 if (!onMuseCached()) return
                 AppLog.add(applicationContext, "WARN", "avatar", accountId,
-                    "avatar gagal: " + code.replace(Regex("[^A-Za-z0-9-]"), "").take(60))
+                    "avatar gagal: " + code.replace(Regex("[^A-Za-z0-9.-]"), "").take(60))
             }.onFailure {
                 AppLog.add(applicationContext, "WARN", "avatar", accountId,
                     "avatar gagal: bridge-" + it.javaClass.simpleName)
@@ -409,6 +445,7 @@ open class SlotActivity : Activity() {
         val a = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
         if (a == null) { finish(); return }
         unlockMode = intent.getBooleanExtra("unlock", false)
+        usageMode = intent.getBooleanExtra("usage", false)
         accountId = a.id
         accountLabel = a.label
         account = a
@@ -492,7 +529,7 @@ open class SlotActivity : Activity() {
             })
         forwarder = f
         f.start()
-        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a))
+        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a) + ", WebView slot ini lewat forwarder lokal akun ini")
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
         ProxyController.getInstance().setProxyOverride(config, mainExecutor) { check(a, f) }
     }
@@ -598,16 +635,22 @@ open class SlotActivity : Activity() {
                 AppLog.add(applicationContext, "ERROR", "slot", accountId, "renderer WebView mati (crash=${detail.didCrash()})")
                 return false
             }
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                lastHost = Uri.parse(url).host?.lowercase() ?: lastHost
+            }
             override fun onPageFinished(view: WebView, url: String) {
                 lastHost = Uri.parse(url).host?.lowercase() ?: ""
                 // Host only: paths and queries can carry tokens.
                 AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
                 if (onMuse(url)) handler.postDelayed({ if (web === view) captureAvatar(view) }, 2500)
+                if (usageMode) startUsageNav()
+                else if (onMuse(url)) captureQuota(view)
             }
         }
         root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
         trackProgress(w)
         applyCookies(a.id)
+        lastHost = Uri.parse(HOME).host?.lowercase() ?: ""
         w.loadUrl(HOME)
         handler.removeCallbacks(approve)
         handler.postDelayed(approve, 5000)
@@ -635,6 +678,14 @@ open class SlotActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("usage", false)) { usageMode = true; startUsageNav() }
+        if (intent.getBooleanExtra("unlock", false) && unlockPhase == 0 && !unlockFinalDone) {
+            unlockMode = true; unlockStart()
+        }
+    }
     override fun onResume() {
         super.onResume(); web?.onResume()
         handler.removeCallbacks(watch); handler.postDelayed(watch, 3000)
@@ -643,6 +694,7 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(avatarRetry)
         if (!Avatars.recentlyChecked(applicationContext, accountId))
             handler.postDelayed(avatarRetry, 3000)
+        if (usageMode) startUsageNav()
         if (unlockPhase != 0) {
             // Deadline dicek duluan saat resume; lewat = hasil final, bukan gantung.
             if (System.currentTimeMillis() > unlockDeadline) unlockFinish("belum-jelas")
@@ -656,7 +708,7 @@ open class SlotActivity : Activity() {
         // Poll halaman berhenti, tapi deadline-check TIDAK dimatikan dan state
         // disimpan: hasil final tetap tercatat walau user pindah app/slot.
         unlockSave(); scheduleUnlockDeadline()
-        handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry)
+        handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry); handler.removeCallbacks(usageNav)
         handler.removeCallbacks(health); handler.removeCallbacks(watch)
         handler.removeCallbacks(approve); web?.onPause()
         CookieManager.getInstance().flush(); super.onPause()

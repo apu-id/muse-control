@@ -87,6 +87,14 @@ object Avatars {
         return saveBytes(context, accountId, bytes)
     }
 
+    /** Format bergerak: video atau animasi valid. Murni buat test. */
+    fun isMoving(format: String, validAnimated: Boolean): Boolean =
+        format.endsWith("-video") || validAnimated
+    fun keepExistingMoving(existingMoving: Boolean, newMoving: Boolean): Boolean =
+        existingMoving && !newMoving
+    fun hasMoving(context: Context, accountId: String): Boolean =
+        videoFile(context, accountId) != null || loadAnimated(context, accountId) != null
+
     fun saveBytes(context: Context, accountId: String, bytes: ByteArray): Boolean {
         if (bytes.isEmpty() || bytes.size > 4_000_000) return false
         val format = formatOf(bytes)
@@ -112,6 +120,16 @@ object Avatars {
             val b = r.getFrameAtTime(0); r.release(); b
         }.getOrNull() else BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         if (thumb == null) return false
+        // Jangan downgrade: avatar video/animasi yang sudah ada dipertahankan,
+        // kandidat statis (poster/frame) tidak menimpanya. Kandidat bergerak
+        // baru tetap boleh mengganti.
+        if (keepExistingMoving(hasMoving(context, accountId), isMoving(format, validAnimated))) {
+            runCatching { checkFile(context, accountId)
+                .setLastModified(System.currentTimeMillis()) }
+            AppLog.add(context, "DEBUG", "avatar", accountId,
+                "avatar statis ditolak, format bergerak dipertahankan")
+            return true
+        }
         val side = minOf(thumb.width, thumb.height)
         if (side < 16) return false
         val cropped = Bitmap.createBitmap(thumb, (thumb.width - side) / 2, (thumb.height - side) / 2, side, side)
@@ -166,7 +184,7 @@ try{
 if(typeof McAvatar==='undefined'||!McAvatar)return 'bridge-tidak-ada';
 const fail=c=>{try{McAvatar.fail(c)}catch(e){}};
 try{McAvatar.ping('mulai')}catch(e){return 'bridge-ping-'+(e&&e.name||'error')}
-if(!/(^|\.)muse\.ai$/i.test(location.hostname)){fail('host');return 'host-salah';}
+if(!/(^|\.)muse\.ai$/i.test(location.hostname)){const c='host-salah-'+location.hostname;fail(c);return c;}
 const bad=/(logo|icon|sprite|emoji|favicon|banner|cover|background|placeholder)/i;
 const good=/(avatar|profile|user|account|photo|picture|muse)/i;
 const items=[];const counts={img:0,vid:0,bg:0,canvas:0,svg:0};

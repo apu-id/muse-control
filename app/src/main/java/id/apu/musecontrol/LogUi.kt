@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,8 +40,9 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     val shown = all.filter { (account.isEmpty() || it.account == account) && (level == "Semua" || it.level == level) }
     val names = accounts.associate { it.id to it.label }
     // Exported text uses short ids, because labels may contain e-mail addresses.
+    // Ekspor/salin/bagikan: redaksi ulang sebagai lapis kedua.
     fun text(lines: List<LogLine>) = lines.joinToString("\n") {
-        "${it.time} ${it.level} [${it.tag}] ${it.account.take(8)} ${it.message}"
+        "${it.time} ${it.level} [${it.tag}] ${it.account.take(8)} ${redact(it.message)}"
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) message = runCatching {
@@ -54,14 +55,14 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp).fillMaxSize().padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClose) { Text("‹ Kembali") }
+            TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text("‹ Kembali") }
             Column(Modifier.weight(1f)) {
                 Text("Log", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("${shown.size} baris", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
-                OutlinedButton({ menu = true }) { Text(if (account.isEmpty()) "Semua akun" else names[account] ?: account.take(8)) }
+                OutlinedButton({ menu = true }, Modifier.heightIn(min = 48.dp)) { Text(if (account.isEmpty()) "Semua akun" else names[account] ?: account.take(8)) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text("Semua akun") }, { account = ""; menu = false })
                     accounts.forEach { a -> DropdownMenuItem({ Text(a.label) }, { account = a.id; menu = false }) }
@@ -72,13 +73,13 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             listOf("Semua", "DEBUG", "INFO", "WARN", "ERROR").forEach { l -> Chip(l, level == l) { level = l } }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton({ version++ }) { Text("Muat ulang") }
+            TextButton({ version++ }, Modifier.heightIn(min = 48.dp)) { Text("Muat ulang") }
             TextButton({
                 // Limited so the clipboard transaction stays small.
                 context.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("log", text(shown.takeLast(500))))
                 message = "Disalin (maks. 500 baris terbaru)"
-            }, enabled = shown.isNotEmpty()) { Text("Salin") }
+            }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Salin") }
             TextButton({
                 runCatching {
                     val file = File(File(context.cacheDir, "logs").apply { mkdirs() }, "muse-control-log.txt")
@@ -89,9 +90,9 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                     send.clipData = ClipData.newRawUri("log", uri)
                     context.startActivity(Intent.createChooser(send, "Bagikan log"))
                 }.onFailure { message = "Gagal membagikan log" }
-            }, enabled = shown.isNotEmpty()) { Text("Bagikan") }
-            TextButton({ exporter.launch("muse-control-log.txt") }, enabled = shown.isNotEmpty()) { Text("Ekspor") }
-            TextButton({ confirm = true }) { Text("Hapus") }
+            }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Bagikan") }
+            TextButton({ exporter.launch("muse-control-log.txt") }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Ekspor") }
+            TextButton({ confirm = true }, Modifier.heightIn(min = 48.dp)) { Text("Hapus") }
         }
         AnimatedVisibility(message.isNotEmpty()) {
             Card(shape = RoundedCornerShape(14.dp),
@@ -108,7 +109,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             }
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(shown.asReversed()) { line ->
+            itemsIndexed(shown.asReversed(), key = { i, it -> i.toString() + it.time + it.account + it.message }) { _, line ->
                 val accent = when (line.level) { "ERROR" -> Color(0xFFFF8A80); "WARN" -> Color(0xFFFFD166);
                     "INFO" -> Color(0xFF8FE3C0); else -> Color(0xFF9E9AA7) }
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),

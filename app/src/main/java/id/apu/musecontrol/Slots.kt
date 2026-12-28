@@ -36,7 +36,7 @@ object Slots {
         AppLog.add(context, "INFO", "slot", id, "slot $slot dihentikan")
     }
 
-    fun open(context: Context, a: Account, unlock: Boolean = false) {
+    fun open(context: Context, a: Account, unlock: Boolean = false, usage: Boolean = false) {
         // After a main-process restart the slot contents are unknown, so reset them all.
         if (!clean) { kill(context, ":slot"); clean = true }
         val data = a.copy(quota = "", reset = "", group = "", pinned = false).json().toString()
@@ -52,7 +52,7 @@ object Slots {
         AppLog.add(context, "INFO", "slot", a.id, "buka slot $slot " + if (reuse) "(pakai ulang)" else "(baru)")
         used[slot] = data
         val intent = Intent(context, classes[slot]).putExtra("account", Account(a.id, a.label).json().toString())
-            .putExtra("unlock", unlock).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("unlock", unlock).putExtra("usage", usage).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (!reuse) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         Handler(Looper.getMainLooper()).postDelayed({ context.startActivity(intent) }, if (reuse) 0L else 300L)
     }

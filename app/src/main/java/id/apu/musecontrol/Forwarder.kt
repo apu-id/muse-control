@@ -41,6 +41,12 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         }
     }
 
+    /** Tutup listener + semua socket (tes jalur sekali pakai). */
+    fun close() {
+        block()
+        runCatching { server.close() }
+    }
+
     private fun handle(client: Socket) {
         var up: Socket? = null
         sockets.add(client)
