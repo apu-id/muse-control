@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); tick++ }
 
     private var cookieFor = ""
+    private var logFor by mutableStateOf<String?>(null)
 
     private fun move(list: List<Account>, a: Account, step: Int): List<Account> {
         val i = list.indexOfFirst { it.id == a.id }
@@ -68,7 +69,8 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     if (locked) Column(Modifier.systemBarsPadding().padding(16.dp)) {
                         Button({ unlock() }) { Text("Buka kunci") }
-                    } else Main(store)
+                    } else if (logFor != null) LogPanel(store.load(), logFor!!) { logFor = null }
+                    else Main(store)
                 }
             }
         }
@@ -133,7 +135,8 @@ class MainActivity : ComponentActivity() {
             Text("${list.size} akun", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ showAdd = !showAdd }) { Text(if (showAdd) "Tutup" else "Tambah akun") }
-                OutlinedButton({ showSettings = !showSettings }) { Text(if (showSettings) "Tutup pengaturan" else "Pengaturan") }
+                OutlinedButton({ showSettings = !showSettings }) { Text(if (showSettings) "Tutup" else "Pengaturan") }
+                TextButton({ logFor = "" }) { Text("Log") }
             }
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
 
@@ -243,6 +246,7 @@ class MainActivity : ComponentActivity() {
                             TextButton({ update(move(list, a, -1)) }) { Text("Naik") }
                             TextButton({ update(move(list, a, 1)) }) { Text("Turun") }
                         }
+                        TextButton({ editing = null; logFor = a.id }) { Text("Lihat log") }
                         TextButton({ cookieFor = a.id; editing = null; cookies.launch(arrayOf("*/*")) }) { Text("Impor cookie") }
                         OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % (manual)") })
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })

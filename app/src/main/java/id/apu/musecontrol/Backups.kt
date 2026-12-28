@@ -33,6 +33,7 @@ object Backups {
             val sealed = Vault.seal(data, store.openText(p.getString("phrase", null)!!).toCharArray())
             c.contentResolver.openOutputStream(Uri.parse(uri), "wt")!!.use { it.write(sealed) }
         }.isSuccess
+        AppLog.add(c, if (ok) "INFO" else "ERROR", "backup", "", if (ok) "backup berhasil" else "backup gagal")
         p.edit().putString("last", "Backup ${if (ok) "berhasil" else "gagal"}: ${LocalDateTime.now().withNano(0)}").apply()
         return ok
     }

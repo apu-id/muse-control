@@ -9,7 +9,25 @@ import java.time.format.DateTimeFormatter
 object Events {
     fun add(c: Context, id: String, kind: String, value: String) {
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-        File(c.filesDir, "events.log").appendText("$time\t$id\t$kind\t${value.replace(Regex("\\s"), " ")}\n")
+        AppLog.locked(c) {
+            val f = File(c.filesDir, "events.log")
+            f.appendText("$time\t$id\t$kind\t${value.replace(Regex("\\s"), " ")}\n")
+            // Bounded: keep the latest state per account and the last 50 approvals.
+            if (f.length() > 128 * 1024) {
+                val rows = f.readLines().filter { it.split("\t").size == 4 }
+                val state = rows.filter { it.split("\t")[2] != "approve" }
+                    .associateBy { it.split("\t").let { p -> p[1] + p[2] } }.values
+                val kept = state + rows.filter { it.split("\t")[2] == "approve" }.takeLast(50)
+                f.writeText(kept.joinToString("") { it + "\n" })
+            }
+        }
+        when (kind) {
+            "status" -> AppLog.add(c, if (value == "Hidup") "INFO" else "WARN", "sesi", id, "status $value")
+            "approve" -> AppLog.add(c, "INFO", "approve", id, "kartu approval diklik otomatis")
+            "cookie" -> AppLog.add(c, if (value.startsWith("Gagal")) "ERROR" else "INFO", "sesi", id, value)
+            "exit" -> AppLog.add(c, if (value == "proxy gagal") "ERROR" else "INFO", "proxy", id,
+                if (value == "proxy gagal") value else "exit $value")
+        }
     }
 
     fun read(c: Context): List<List<String>> {

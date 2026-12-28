@@ -25,6 +25,7 @@ object Slots {
         val slot = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == id }?.key ?: return
         kill(context, ":slot$slot")
         used.remove(slot)
+        AppLog.add(context, "INFO", "slot", id, "slot $slot dihentikan")
     }
 
     fun open(context: Context, a: Account) {
@@ -35,7 +36,12 @@ object Slots {
         var slot = same?.key
         val reuse = same?.value == data
         if (slot == null) slot = (0..5).firstOrNull { it !in used } ?: used.keys.first()
-        if (!reuse) kill(context, ":slot$slot")
+        if (!reuse) {
+            val evicted = used[slot]?.let { Account.from(org.json.JSONObject(it)).id }
+            if (evicted != null) AppLog.add(context, "INFO", "slot", evicted, "slot $slot didaur ulang")
+            kill(context, ":slot$slot")
+        }
+        AppLog.add(context, "INFO", "slot", a.id, "buka slot $slot " + if (reuse) "(pakai ulang)" else "(baru)")
         used[slot] = data
         val intent = Intent(context, classes[slot]).putExtra("account", data)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

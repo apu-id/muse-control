@@ -9,6 +9,10 @@ import android.os.Looper
 import java.io.File
 import kotlin.random.Random
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -75,7 +79,8 @@ open class SlotActivity : Activity() {
         accountId = a.id
         accountLabel = a.label
         // Must run before any WebView or CookieManager use in this process.
-        runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { finish(); return }
+        runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
+        AppLog.add(this, "DEBUG", "slot", a.id, "proses slot siap")
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
         status = TextView(this).apply { text = a.label; setPadding(24, 8, 24, 8) }
         val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(16, 0, 16, 0) }
@@ -86,11 +91,13 @@ open class SlotActivity : Activity() {
         if (a.type == "none") { load(a); return }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            AppLog.add(this, "ERROR", "proxy", a.id, "WebView tidak mendukung proxy aman, halaman diblokir")
             status.text = "Diblokir: WebView HP ini tidak mendukung proxy yang aman"
             return
         }
         status.text = "Mengecek proxy..."
-        val f = Forwarder(a).apply { start() }
+        val f = Forwarder(a) { AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it") }.apply { start() }
+        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy ${a.type}")
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
         ProxyController.getInstance().setProxyOverride(config, mainExecutor) { check(a, f.port) }
     }
@@ -107,6 +114,7 @@ open class SlotActivity : Activity() {
             }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
+                result.exceptionOrNull()?.let { AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${it.javaClass.simpleName}") }
                 val exit = result.getOrNull()
                 Events.add(this, a.id, "exit", exit ?: "proxy gagal")
                 if (exit == null) status.text = "Proxy mati: halaman tidak dimuat"
@@ -130,7 +138,19 @@ open class SlotActivity : Activity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) AppLog.add(applicationContext, "ERROR", "halaman", accountId, "gagal dimuat, error ${error.errorCode}")
+            }
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame) AppLog.add(applicationContext, "WARN", "sesi", accountId, "HTTP ${response.statusCode}")
+            }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                AppLog.add(applicationContext, "ERROR", "slot", accountId, "renderer WebView mati (crash=${detail.didCrash()})")
+                return false
+            }
             override fun onPageFinished(view: WebView, url: String) {
+                // Host only: paths and queries can carry tokens.
+                AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
                 handler.postDelayed({ if (!isDestroyed) checkStatus(view) }, 6000)
             }
         }

@@ -1,0 +1,54 @@
+package id.apu.musecontrol
+
+import android.content.Context
+import java.io.File
+import java.io.RandomAccessFile
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/** Safety net only: callers must pass fixed messages, never URLs, exception messages or user data. */
+fun redact(text: String): String = text
+    .replace(Regex("\\s+"), " ")
+    .replace(Regex("://[^/@ ]+@"), "://***@")
+    .replace(Regex("(?i)(password|passwd|pass|token|cookie|otp|secret|authorization|session|sid) ?[=:].*"), "$1=***")
+    .replace(Regex("[A-Za-z0-9_+/=.\\-]{32,}"), "***")
+    .replace(Regex("\\b\\d{6,8}\\b"), "***")
+
+data class LogLine(val time: String, val level: String, val tag: String, val account: String, val message: String)
+
+/** Shared by all processes. Two files of at most MAX bytes each. */
+object AppLog {
+    private const val MAX = 256 * 1024
+    private fun current(c: Context) = File(c.filesDir, "app.log")
+    private fun old(c: Context) = File(c.filesDir, "app.log.1")
+
+    @Synchronized
+    fun <T> locked(c: Context, block: () -> T): T =
+        RandomAccessFile(File(c.filesDir, "log.lock"), "rw").use { f -> f.channel.lock().use { block() } }
+
+    fun add(c: Context, level: String, tag: String, account: String, message: String) {
+        // Logging must never break the app.
+        runCatching {
+            locked(c) {
+                val f = current(c)
+                if (f.length() > MAX) { old(c).delete(); f.renameTo(old(c)) }
+                val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                current(c).appendText("$time\t$level\t$tag\t${account.ifEmpty { "-" }}\t${redact(message)}\n")
+            }
+        }
+    }
+
+    fun read(c: Context): List<LogLine> = locked(c) {
+        listOf(old(c), current(c)).filter { it.exists() }.flatMap { it.readLines() }
+            .map { it.split("\t") }.filter { it.size == 5 }.map { LogLine(it[0], it[1], it[2], it[3], it[4]) }
+    }
+
+    /** Clears everything, or only one account's lines. */
+    fun clear(c: Context, account: String) = locked(c) {
+        for (f in listOf(old(c), current(c))) {
+            if (!f.exists()) continue
+            if (account.isEmpty()) f.delete()
+            else f.writeText(f.readLines().filter { it.split("\t").getOrNull(3) != account }.joinToString("") { it + "\n" })
+        }
+    }
+}

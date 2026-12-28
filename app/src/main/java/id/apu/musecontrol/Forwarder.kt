@@ -11,7 +11,7 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /** Loopback CONNECT proxy that only ever dials the upstream proxy (fail-closed). */
-class Forwarder(private val a: Account) {
+class Forwarder(private val a: Account, private val onError: (String) -> Unit = {}) {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
 
@@ -41,6 +41,7 @@ class Forwarder(private val a: Account) {
             thread(isDaemon = true) { pipe(s, client) }
             pipe(client, s)
         } catch (e: Exception) {
+            onError(e.javaClass.simpleName)
             runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray()) }
             runCatching { client.close() }
             runCatching { up?.close() }
