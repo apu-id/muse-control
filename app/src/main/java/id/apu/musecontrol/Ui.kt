@@ -65,7 +65,7 @@ fun statusColor(status: String?) = when (status) {
 @Composable fun InfoPill(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.13f))
         .border(1.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50))
-        .padding(horizontal = 9.dp, vertical = 4.dp)) {
+        .padding(horizontal = 8.dp, vertical = 3.dp)) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
     }
 }
@@ -87,10 +87,10 @@ fun accountInitials(label: String): String {
 
 @Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null) {
     val accent = accountAccent(accountId)
-    Box(Modifier.size(52.dp), contentAlignment = Alignment.BottomEnd) {
-        Box(Modifier.size(50.dp).clip(RoundedCornerShape(16.dp))
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.BottomEnd) {
+        Box(Modifier.size(48.dp).clip(CircleShape)
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
-            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+            .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center) {
             if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Avatar $label",
                 Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

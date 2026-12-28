@@ -47,33 +47,48 @@ object Avatars {
 }
 
 /**
- * Cari gambar avatar di halaman Muse yang sedang login.
- * Skor dari alt/aria/src/ukuran/bentuk; kirim data URL hasil canvas,
- * kalau canvas taint/CORS, kirim URL-nya biar native unduh lewat proxy akun.
+ * Cari gambar avatar: img, srcset, background-image, elemen profil.
+ * Gagal dilaporkan sebagai kode alasan saja, URL tidak pernah masuk log.
  */
 val AVATAR_JS = """
 (()=>{
-if(!/(^|\.)muse\.ai$/i.test(location.hostname))return;
-const bad=/(logo|icon|sprite|emoji|favicon|banner|cover|background)/i;
+const fail=c=>{try{McAvatar.fail(c)}catch(e){}};
+if(!/(^|\.)muse\.ai$/i.test(location.hostname)){fail('host');return;}
+const bad=/(logo|icon|sprite|emoji|favicon|banner|cover|background|placeholder)/i;
 const good=/(avatar|profile|user|account|photo|picture|muse)/i;
-const cands=[...document.querySelectorAll('img')].map(img=>{
-  const r=img.getBoundingClientRect();
-  const src=img.currentSrc||img.src||'';
-  const text=((img.alt||'')+' '+(img.getAttribute('aria-label')||'')+' '+src);
-  let s=0;
-  if(good.test(text))s+=50;
-  if(/avatar|profile/i.test(text))s+=40;
-  if(bad.test(text))s-=60;
-  if(r.width>=24&&r.width<=96&&Math.abs(r.width-r.height)<8)s+=30;
-  if(r.top>=0&&r.top<220)s+=15;
-  if(r.left<280||r.right>innerWidth-280)s+=10;
-  const st=getComputedStyle(img);
-  if(parseFloat(st.borderRadius)>=Math.min(r.width,r.height)/3)s+=15;
-  if(!src||src.startsWith('data:image/svg'))s-=100;
-  return {img,src,s};
-}).filter(x=>x.s>20).sort((a,b)=>b.s-a.s);
-const pick=cands[0]; if(!pick)return;
-const sendUrl=()=>{try{McAvatar.saveUrl(pick.src)}catch(e){}};
+const items=[];
+const add=(src,el,bonus)=>{if(!src)return;src=src.trim();
+ if(!src||src.startsWith('data:image/svg'))return;
+ const r=el.getBoundingClientRect();
+ if(r.width<16||r.height<16||r.width>160||r.height>160)return;
+ const text=((el.alt||'')+' '+(el.getAttribute&&el.getAttribute('aria-label')||'')+' '+(el.className||'')+' '+src);
+ let s=bonus||0;
+ if(good.test(text))s+=50;
+ if(/avatar|profile/i.test(text))s+=40;
+ if(bad.test(text))s-=70;
+ if(Math.abs(r.width-r.height)<10)s+=30;
+ if(r.width>=24&&r.width<=80)s+=20;
+ if(r.top>=0&&r.top<260)s+=15;
+ if(r.left<320||r.right>innerWidth-320)s+=10;
+ try{const st=getComputedStyle(el);
+  if(parseFloat(st.borderRadius)>=Math.min(r.width,r.height)/3)s+=15;}catch(e){}
+ items.push({src,s});};
+document.querySelectorAll('img').forEach(img=>{
+ add(img.currentSrc||img.src,img,0);
+ const ss=img.getAttribute('srcset')||'';
+ ss.split(',').forEach(p=>add(p.trim().split(/\s+/)[0],img,5));
+ const par=img.closest('button,a,[role=button]');
+ if(par)add(img.currentSrc||img.src,par,25);
+});
+document.querySelectorAll('button,a,[role=button],div,span').forEach(el=>{
+ try{const bg=getComputedStyle(el).backgroundImage||'';
+  const m=bg.match(/url\(["']?([^"')]+)["']?\)/);
+  if(m)add(m[1],el,10);}catch(e){}
+});
+const cands=items.filter(x=>x.s>15).sort((a,b)=>b.s-a.s);
+const pick=cands[0];
+if(!pick){fail('tidak-ada-kandidat-'+items.length);return;}
+const sendUrl=()=>{try{McAvatar.saveUrl(pick.src)}catch(e){fail('bridge')}};
 try{
   const im=new Image(); im.crossOrigin='anonymous';
   im.onload=()=>{try{

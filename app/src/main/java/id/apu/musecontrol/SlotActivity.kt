@@ -84,7 +84,7 @@ open class SlotActivity : Activity() {
         else w.evaluateJavascript(STATUS_JS) {
             val value = it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek"
             report(value)
-            if (value == "Hidup") captureAvatar(w)
+            if (value != "Mati") captureAvatar(w)
         }
     }
 
@@ -101,16 +101,24 @@ open class SlotActivity : Activity() {
 
     private fun captureAvatar(w: WebView) {
         val now = System.currentTimeMillis()
-        if (now - lastAvatarAt < 60_000 || !onMuse(w.url)) return
+        if (Avatars.load(applicationContext, accountId) != null && now - lastAvatarAt < 3_600_000) return
+        if (now - lastAvatarAt < 10_000 || !onMuse(w.url)) return
         lastAvatarAt = now
         w.evaluateJavascript(AVATAR_JS, null)
     }
 
     inner class AvatarBridge {
+        @JavascriptInterface fun fail(code: String) {
+            if (!onMuse(web?.url)) return
+            AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                "avatar gagal: " + code.replace(Regex("[^a-z0-9-]"), "").take(40))
+        }
+
         @JavascriptInterface fun saveData(dataUrl: String) {
             if (!onMuse(web?.url)) return
             if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl))
                 AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
+            else AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: data")
         }
 
         @JavascriptInterface fun saveUrl(url: String) {
@@ -132,7 +140,7 @@ open class SlotActivity : Activity() {
                         Avatars.saveBytes(applicationContext, accountId, bytes)
                     }
                 }.getOrDefault(false)
-                if (ok) AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
+                AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
             }
         }
     }
