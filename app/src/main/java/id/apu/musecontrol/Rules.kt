@@ -34,7 +34,9 @@ data class ProxySpec(val type: String, val host: String = "", val port: Int = 0,
                      val user: String = "", val pass: String = "", val path: String = "/ws")
 
 /** socks5/http as before. wss://host[/path][?k=token] or wss://token@host[/path]; ws:// for local tests. */
-fun parseProxy(text: String): ProxySpec? {
+fun parseProxy(raw: String): ProxySpec? {
+    // Paste from a terminal may wrap the long URL with spaces/newlines; a proxy URL never contains whitespace.
+    val text = raw.filterNot { it.isWhitespace() }.trim('"', '\'')
     if (text.isEmpty()) return ProxySpec("none")
     Regex("^(wss?)://(?:([^:@/?]+)@)?([^:/@?]+)(?::(\\d{1,5}))?(/[^?\\s]*)?(?:\\?k=([^&\\s]+))?$").find(text)?.let { m ->
         val (type, tokenAt, host, portS, path, tokenQ) = m.destructured

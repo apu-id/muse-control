@@ -60,7 +60,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             thread(isDaemon = true) { pipe(s, client) }
             pipe(client, s)
         } catch (e: Exception) {
-            onError(e.javaClass.simpleName)
+            onError(e.javaClass.simpleName + (e.message?.let { ": " + it.replace(Regex("k=[^&\\s]+"), "k=***") } ?: ""))
             runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray()) }
             runCatching { client.close() }
             runCatching { up?.close() }

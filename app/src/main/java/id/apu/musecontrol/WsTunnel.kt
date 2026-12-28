@@ -37,10 +37,11 @@ object WsTunnel {
             val hostHdr = if (p.port == 443 || p.port == 80) p.host else "${p.host}:${p.port}"
             sock.getOutputStream().write(
                 ("GET ${p.path}$q HTTP/1.1\r\nHost: $hostHdr\r\nUpgrade: websocket\r\n" +
-                    "Connection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n").toByteArray())
+                    "Connection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: MuseControl\r\n\r\n").toByteArray())
             sock.getOutputStream().flush()
             val head = readHead(sock.getInputStream())
-            require(head.substringBefore("\r\n").contains(" 101")) { "ws upgrade ditolak" }
+            val status = head.substringBefore("\r\n")
+            require(status.contains(" 101")) { "ws upgrade ditolak: " + status.split(" ").getOrNull(1) ?: "?" }
             val ws = WsSocket(sock)
             ws.sendFrame(1, (if (':' in host) "[$host]:$port" else "$host:$port").toByteArray())
             sock.soTimeout = 0
