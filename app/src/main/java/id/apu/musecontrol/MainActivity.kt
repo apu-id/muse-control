@@ -162,12 +162,21 @@ class MainActivity : ComponentActivity() {
         var unlockConfirm by remember { mutableStateOf<Account?>(null) }
         var bulkConfirm by remember { mutableStateOf(false) }
         var bulkRunning by remember { mutableStateOf(false) }
+        // State cek yang kedaluwarsa saat slot pause/proses mati: catat hasil
+        // final belum-jelas di sini, jangan biarkan kartu "jalan" selamanya.
+        LaunchedEffect(tick) {
+            UnlockStateStore.expired(this@MainActivity).forEach { id ->
+                UnlockStateStore.clear(this@MainActivity, id)
+                UnlockQueue.pop(this@MainActivity, id)
+                Events.add(this@MainActivity, id, "unlock", "belum-jelas")
+            }
+        }
         // Bulk serial: slot selesai -> balik Main -> buka antrian berikutnya (maks 3).
         LaunchedEffect(tick, bulkRunning) {
             if (!bulkRunning) return@LaunchedEffect
             val nextId = UnlockQueue.peek(this@MainActivity)
             val next = list.firstOrNull { it.id == nextId }
-            if (next == null) { bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Unlock bulk selesai, hasil di tiap kartu" }
+            if (next == null) { bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Cek video bulk selesai, hasil di tiap kartu" }
             else { Recent.mark(this@MainActivity, next.id); Slots.open(this@MainActivity, next, unlock = true) }
         }
         var showSettings by remember { mutableStateOf(false) }
@@ -230,15 +239,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ showAdd = !showAdd }, Modifier.weight(1f)) { Text(if (showAdd) "Tutup" else "+ Akun") }
-                OutlinedButton({ showSettings = !showSettings }, Modifier.weight(1f)) { Text(if (showSettings) "Tutup" else "Pengaturan") }
-                OutlinedButton({ logFor = "" }) { Text("Log") }
+                Button({ showAdd = !showAdd }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (showAdd) "Tutup" else "+ Akun") }
+                OutlinedButton({ showSettings = !showSettings }, Modifier.weight(1f).heightIn(min = 48.dp)) { Text(if (showSettings) "Tutup" else "Pengaturan") }
+                OutlinedButton({ logFor = "" }, Modifier.heightIn(min = 48.dp)) { Text("Log") }
             }
             if (list.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ bulkConfirm = true }, Modifier.weight(1f), enabled = !bulkRunning) {
-                    Text(if (bulkRunning) "Unlock bulk jalan…" else "Unlock video (maks 3 akun hidup)")
+                    Text(if (bulkRunning) "Cek video bulk jalan…" else "Cek video bulk (maks 3 akun hidup)")
                 }
-                if (bulkRunning) TextButton({ bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Antrian unlock dibatalkan" }) { Text("Batal antrian") }
+                if (bulkRunning) TextButton({ bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Antrian cek video dibatalkan" }) { Text("Batal antrian") }
             }
             AnimatedVisibility(message.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -333,7 +342,8 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AccountAvatar("Muse", null)
                     Text("Belum ada akun", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Ketuk \"Tambah akun\" untuk mulai.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Tambah akun pertama untuk mulai.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button({ showAdd = true }, Modifier.heightIn(min = 48.dp)) { Text("Tambah akun") }
                 }
             } else {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Cari akun") },
@@ -357,7 +367,7 @@ class MainActivity : ComponentActivity() {
             if (list.isNotEmpty() && shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Tidak ada akun yang cocok")
-                    TextButton({ query = ""; filter = "Semua"; statusFilter = null }) { Text("Hapus filter") }
+                    TextButton({ query = ""; filter = "Semua"; statusFilter = null }, Modifier.heightIn(min = 48.dp)) { Text("Hapus filter") }
                 }
             }
             shown.forEachIndexed { index, a ->
@@ -372,47 +382,87 @@ class MainActivity : ComponentActivity() {
                     border = androidx.compose.foundation.BorderStroke(1.dp,
                         if (a.id == activeId) accountAccent(a.id).copy(alpha = 0.7f)
                         else MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             AccountAvatar(a.label, status?.get(3), a.id,
                                 remember(a.id, tick) { Avatars.load(this@MainActivity, a.id) },
                                 remember(a.id, tick) { Avatars.loadAnimated(this@MainActivity, a.id) },
                                 remember(a.id, tick) { Avatars.videoFile(this@MainActivity, a.id) })
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(a.label, style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text(listOfNotNull(a.group,
                                     if (a.pinned) "Pin" else null,
                                     if (a.strict) "Ketat" else null,
-                                    if (a.id == activeId) "Sedang dipakai" else null,
-                                    if (a.type == "none") "Tanpa proxy"
-                                    else "Exit " + (exit?.get(3) ?: "belum dicek"),
-                                    if (a.quota.isNotEmpty()) "Kuota ${a.quota}%" else null
+                                    if (a.id == activeId) "Sedang dipakai" else null
                                 ).joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StatusLine(status?.get(3), status?.get(3) ?: "Belum dicek")
+                                    Text(if (a.type == "none") "Tanpa proxy"
+                                        else "Exit " + (exit?.get(3) ?: "belum dicek"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                }
                             }
-                            StatusLine(status?.get(3), status?.get(3) ?: "Belum dicek")
-                            TextButton({ unlockConfirm = a }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Unlock") }
-                            TextButton({ editing = a }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Atur") }
                         }
+                        // Quota: bar persen dari Usage, fallback manual berlabel.
+                        val quotaInfo = remember(a.id, tick) { QuotaCache.load(this@MainActivity, a.id) }
+                        val manualPct = a.quota.trim().removeSuffix("%").toIntOrNull()?.coerceIn(0, 100)
+                        when {
+                            quotaInfo != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { quotaInfo.percentUsed / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    color = if (quotaInfo.percentUsed >= 90)
+                                        MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                                Text(quotaInfo.label(), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            manualPct != null -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { manualPct / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp)
+                                        .clip(RoundedCornerShape(50)),
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant)
+                                Text("Quota manual $manualPct% terpakai" +
+                                    if (a.reset.isNotEmpty()) " · reset ${a.reset}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            else -> Text("Quota belum terbaca (" +
+                                remember(a.id, tick) { QuotaCache.reason(this@MainActivity, a.id) } +
+                                ") — buka akun, Settings → Usage",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (due) Text("Jadwal reset manual sudah lewat · ${a.reset}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                        last("unlock")?.let { Text(unlockLabel(it[3]) + " · " + it[0],
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (it[3] == "bisa") MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant) }
                         Text(status?.let { "Terakhir dicek ${it[0]}" } ?: "Belum pernah dicek",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            modifier = Modifier.padding(start = 60.dp))
-                        if (a.reset.isNotEmpty() || due) Text(
-                            if (due) "Jadwal reset sudah lewat · ${a.reset}" else "Reset ${a.reset}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (due) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 60.dp))
-                        last("unlock")?.let { Text(unlockLabel(it[3]) + " · " + it[0], style = MaterialTheme.typography.bodySmall,
-                            color = if (it[3] == "bisa") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 60.dp)) }
-                        last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 60.dp)) }
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Aksi utama di thumb zone kartu: target 48dp, gap 8dp.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ view.tick(); Recent.mark(this@MainActivity, a.id)
+                                Slots.open(this@MainActivity, a) },
+                                Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Buka") }
+                            OutlinedButton({ unlockConfirm = a },
+                                Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cek video") }
+                            OutlinedButton({ editing = a },
+                                Modifier.weight(0.7f).heightIn(min = 48.dp)) { Text("Atur") }
+                        }
                     }
                 } }
             }
@@ -420,15 +470,15 @@ class MainActivity : ComponentActivity() {
 
         unlockConfirm?.let { a ->
             AlertDialog(onDismissRequest = { unlockConfirm = null },
-                title = { Text("Unlock video ${a.label}?") },
-                text = { Text("Flow adaptif: cek exit negara resmi, status login/captcha, kirim pesan unlock sekali, tes video sekali. Gagal berhenti, tidak spam. Akun tanpa proxy / exit bukan resmi tidak dikirim apa pun.") },
-                confirmButton = { TextButton({ unlockConfirm = null; UnlockQueue.clear(this@MainActivity); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a, unlock = true) }) { Text("Gas unlock") } },
+                title = { Text("Cek video ${a.label}?") },
+                text = { Text("Flow adaptif: cek exit negara resmi, status login/captcha, kirim pesan cek sekali, tes video sekali. Ini cek ketersediaan, bukan janji unlock. Gagal berhenti, tidak spam. Akun tanpa proxy / exit bukan resmi tidak dikirim apa pun.") },
+                confirmButton = { TextButton({ unlockConfirm = null; UnlockQueue.clear(this@MainActivity); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a, unlock = true) }) { Text("Gas cek") } },
                 dismissButton = { TextButton({ unlockConfirm = null }) { Text("Batal") } })
         }
         if (bulkConfirm) {
             val targets = list.filter { statuses[it.id] == "Hidup" }.take(UnlockQueue.MAX)
             AlertDialog(onDismissRequest = { bulkConfirm = false },
-                title = { Text("Unlock bulk ${targets.size} akun?") },
+                title = { Text("Cek video bulk ${targets.size} akun?") },
                 text = { Text(if (targets.isEmpty()) "Tidak ada akun berstatus Hidup. Buka akunnya dulu sampai status Hidup."
                     else "Serial satu-satu, maks 3: " + targets.joinToString(", ") { it.label } + ". Tiap akun flow adaptif sendiri, gagal berhenti di akun itu, lanjut antrian berikutnya.") },
                 confirmButton = { TextButton({
@@ -488,10 +538,15 @@ class MainActivity : ComponentActivity() {
                         }
                         TextButton({ editing = null; logFor = a.id }) { Text("Lihat log") }
                         TextButton({ cookieFor = a.id; editing = null; cookies.launch(arrayOf("*/*")) }) { Text("Impor cookie") }
-                        OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % (manual)") })
+                        Text(remember(a.id, tick) { QuotaCache.load(this@MainActivity, a.id) }
+                            ?.label() ?: ("Quota belum terbaca (" +
+                                QuotaCache.reason(this@MainActivity, a.id) +
+                                "). Buka akun ini, lalu Settings → Usage di muse.ai."),
+                            style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % terpakai (manual, fallback)") })
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })
                         Row { Switch(auto, { setFlag("auto_${a.id}", it) }); Text("  Auto-approve akun ini") }
-                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Avatars.delete(this@MainActivity, a.id); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
+                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Avatars.delete(this@MainActivity, a.id); QuotaCache.delete(this@MainActivity, a.id); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
                     }
                 },
                 confirmButton = {

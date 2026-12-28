@@ -100,7 +100,7 @@ open class SlotActivity : Activity() {
         else w.evaluateJavascript(STATUS_JS) {
             val value = it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek"
             report(value)
-            if (value != "Mati") captureAvatar(w)
+            if (value != "Mati") { captureAvatar(w); captureQuota(w) }
         }
     }
 
@@ -120,14 +120,26 @@ open class SlotActivity : Activity() {
         override fun run() {
             val w = web ?: return
             if (Avatars.recentlyChecked(applicationContext, accountId)) { avatarTries = 0; return }
-            if (avatarTries < 12) captureAvatar(w)
+            captureAvatar(w)
         }
     }
 
     private fun captureAvatar(w: WebView) {
         val now = System.currentTimeMillis()
         if (Avatars.recentlyChecked(applicationContext, accountId) && now - lastAvatarAt < 3_600_000) return
-        if (now - lastAvatarAt < 10_000 || !onMuse(w.url)) return
+        if (!onMuse(w.url)) return
+        // Ronde baru sesudah jeda: avatar SPA bisa baru render belakangan
+        // (kasus kandidat-0-dari-0), tanpa navigasi/scroll paksa chat user.
+        if (avatarTries >= 20) {
+            if (now - lastAvatarAt < 120_000) return
+            avatarTries = 0
+            AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar retry ronde baru")
+        }
+        if (now - lastAvatarAt < 8_000) {
+            handler.removeCallbacks(avatarRetry)
+            handler.postDelayed(avatarRetry, 8_000 - (now - lastAvatarAt))
+            return
+        }
         lastAvatarAt = now
         avatarTries++
         // Log dulu sebelum evaluate: kalau sesudah ini tidak ada baris avatar js/bridge,
@@ -144,7 +156,48 @@ open class SlotActivity : Activity() {
                 "avatar gagal: evaluate-" + it.javaClass.simpleName)
         }
         handler.removeCallbacks(avatarRetry)
-        handler.postDelayed(avatarRetry, 12_000)
+        handler.postDelayed(avatarRetry, when {
+            avatarTries < 4 -> 8_000L
+            avatarTries < 10 -> 15_000L
+            else -> 30_000L
+        })
+    }
+
+    private var lastQuotaAt = 0L
+    /** Quota dari Settings/Usage akun ini sendiri; tanpa navigasi paksa. */
+    private fun captureQuota(w: WebView) {
+        val now = System.currentTimeMillis()
+        if (now - lastQuotaAt < 15_000 || !onMuse(w.url)) return
+        lastQuotaAt = now
+        runCatching {
+            w.evaluateJavascript(QUOTA_JS) { raw ->
+                runCatching {
+                    val inner = if (raw != null && raw.startsWith("\""))
+                        JSONObject("{\"v\":" + raw + "}").getString("v") else raw ?: ""
+                    val o = JSONObject(inner)
+                    if (o.optInt("ok") == 1) {
+                        val q = parseQuotaText(o.optString("text"))
+                        if (q != null) {
+                            QuotaCache.save(applicationContext, accountId,
+                                q.copy(checkedAt = System.currentTimeMillis()))
+                            AppLog.add(applicationContext, "INFO", "quota", accountId,
+                                "quota terbaca ${q.percentUsed}% terpakai")
+                        } else {
+                            QuotaCache.saveReason(applicationContext, accountId, "persen-tidak-ketemu")
+                            AppLog.add(applicationContext, "WARN", "quota", accountId,
+                                "quota belum terbaca: persen-tidak-ketemu")
+                        }
+                    } else {
+                        val reason = o.optString("reason", "label-tidak-ketemu")
+                        if (reason != "belum-buka-usage") {
+                            QuotaCache.saveReason(applicationContext, accountId, reason)
+                            AppLog.add(applicationContext, "WARN", "quota", accountId,
+                                "quota belum terbaca: $reason")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     inner class AvatarBridge {
@@ -218,12 +271,38 @@ open class SlotActivity : Activity() {
 
     private fun unlockLog(msg: String) = AppLog.add(applicationContext, "INFO", "unlock", accountId, msg)
 
+    private var unlockFinalDone = false
+    private fun unlockSave() {
+        if (unlockPhase != 0) UnlockStateStore.save(applicationContext, accountId,
+            UnlockState(unlockPhase, unlockDeadline, unlockSentAt, unlockTries, unlockSawBusy))
+    }
+    // Deadline tetap hidup walau activity pause: handler main looper jalan
+    // selama proses hidup; kalau proses mati, state persisten difinalisasi
+    // saat slot/Main dibuka lagi. Hasil final tidak boleh hilang.
+    private val unlockDeadlineCheck = object : Runnable {
+        override fun run() {
+            if (unlockPhase == 0 || unlockFinalDone) return
+            if (System.currentTimeMillis() > unlockDeadline) unlockFinish("belum-jelas")
+            else scheduleUnlockDeadline()
+        }
+    }
+    private fun scheduleUnlockDeadline() {
+        handler.removeCallbacks(unlockDeadlineCheck)
+        if (unlockPhase == 0) return
+        handler.postDelayed(unlockDeadlineCheck,
+            (unlockDeadline - System.currentTimeMillis()).coerceIn(500L, 300_000L))
+    }
+
     private fun unlockFinish(code: String) {
+        if (unlockFinalDone) return
         if (unlockPhase == 0 && code != "tanpa-proxy" && code != "proxy-gagal") return
+        unlockFinalDone = true
         unlockPhase = 0
         handler.removeCallbacks(unlockPoll)
-        Events.add(this, accountId, "unlock", code)
-        status.text = "${accountLabel} | " + unlockLabel(code)
+        handler.removeCallbacks(unlockDeadlineCheck)
+        UnlockStateStore.clear(applicationContext, accountId)
+        Events.add(applicationContext, accountId, "unlock", code)
+        if (!isDestroyed) status.text = "${accountLabel} | " + unlockLabel(code)
         UnlockQueue.pop(applicationContext, accountId)
         handler.postDelayed({ if (!isDestroyed) home() }, 2500)
     }
@@ -240,13 +319,14 @@ open class SlotActivity : Activity() {
                     val code = (raw ?: "").trim('"')
                     when {
                         unlockPhase == 4 && (code == "bisa" || code == "locked-403") -> unlockFinish(code)
-                        code == "sibuk" -> { unlockSawBusy = true; handler.postDelayed(this, 4000) }
+                        code == "sibuk" -> { unlockSawBusy = true; unlockSave(); handler.postDelayed(this, 4000) }
                         code == "siap" && (unlockSawBusy || now - unlockSentAt > 20_000) -> {
                             if (unlockPhase == 2) {
                                 unlockPhase = 3; unlockTries = 0; unlockSawBusy = false
                                 unlockDeadline = now + 60_000
+                                unlockSave(); scheduleUnlockDeadline()
                                 w.evaluateJavascript(UNLOCK_BASELINE_JS) {}
-                                unlockLog("balasan unlock selesai, kirim tes video sekali")
+                                unlockLog("balasan cek selesai, kirim tes video sekali")
                                 handler.postDelayed(this, 1000)
                             } else handler.postDelayed(this, 4000)
                         }
@@ -265,7 +345,7 @@ open class SlotActivity : Activity() {
         val text = if (unlockPhase == 1) UNLOCK_PHRASE else UNLOCK_TEST
         w.evaluateJavascript(unlockSendJs(JSONObject.quote(text))) { raw ->
             if ((raw ?: "").trim('"') != "terisi") {
-                if (++unlockTries >= 2) unlockFinish("composer-tidak-ada")
+                if (++unlockTries >= 2) unlockFinish("composer-tidak-ada") else unlockSave()
                 else handler.postDelayed(unlockPoll, 5000)
                 return@evaluateJavascript
             }
@@ -275,11 +355,12 @@ open class SlotActivity : Activity() {
                     if ((clicked ?: "").trim('"') == "terkirim") {
                         unlockSentAt = System.currentTimeMillis()
                         unlockSawBusy = false
-                        unlockLog(if (unlockPhase == 1) "pesan unlock terkirim sekali" else "tes video terkirim sekali")
+                        unlockLog(if (unlockPhase == 1) "pesan cek terkirim sekali" else "tes video terkirim sekali")
                         unlockPhase = if (unlockPhase == 1) 2 else 4
                         unlockDeadline = unlockSentAt + if (unlockPhase == 2) 120_000 else 240_000
+                        unlockSave(); scheduleUnlockDeadline()
                         handler.postDelayed(unlockPoll, 4000)
-                    } else if (++unlockTries >= 2) unlockFinish("kirim-gagal")
+                    } else if (++unlockTries >= 2) unlockFinish("kirim-gagal") else unlockSave()
                     else handler.postDelayed(unlockPoll, 5000)
                 }
             }, 900)
@@ -287,17 +368,35 @@ open class SlotActivity : Activity() {
     }
 
     private fun unlockStart() {
-        if (!unlockMode || unlockPhase != 0) return
+        if (unlockFinalDone) return
+        // Pulihkan state persisten (pause/pindah slot/proses mati). Fase 2/4
+        // berarti pesan/tes SUDAH terkirim: lanjut tunggu hasil, jangan kirim ulang.
+        if (unlockPhase == 0) UnlockStateStore.load(applicationContext, accountId)?.let { st ->
+            unlockPhase = st.phase; unlockDeadline = st.deadline
+            unlockSentAt = st.sentAt; unlockTries = st.tries; unlockSawBusy = st.sawBusy
+            unlockMode = true
+            unlockLog("cek video dipulihkan fase ${st.phase}")
+        }
+        if (!unlockMode) return
+        if (unlockPhase != 0 && System.currentTimeMillis() > unlockDeadline) {
+            unlockFinish("belum-jelas"); return
+        }
         when {
-            account.type == "none" -> { unlockPhase = 1; unlockFinish("tanpa-proxy") }
-            lastExit == null -> { unlockPhase = 1; unlockFinish("proxy-gagal") }
-            !officialExit(lastExit) -> { unlockPhase = 1; unlockFinish("exit-bukan-resmi") }
+            account.type == "none" -> { if (unlockPhase == 0) unlockPhase = 1; unlockFinish("tanpa-proxy") }
+            lastExit == null -> { if (unlockPhase == 0) unlockPhase = 1; unlockFinish("proxy-gagal") }
+            !officialExit(lastExit) -> { if (unlockPhase == 0) unlockPhase = 1; unlockFinish("exit-bukan-resmi") }
+            unlockPhase != 0 -> {
+                status.text = "${accountLabel} | Cek video jalan…"
+                unlockSave(); scheduleUnlockDeadline()
+                handler.removeCallbacks(unlockPoll); handler.postDelayed(unlockPoll, 2000)
+            }
             else -> {
                 unlockPhase = 1; unlockTries = 0
                 unlockDeadline = System.currentTimeMillis() + 90_000
                 Events.add(this, accountId, "unlock", "jalan")
-                unlockLog("unlock mulai, exit resmi")
-                status.text = "${accountLabel} | Unlock jalan…"
+                unlockLog("cek video mulai, exit resmi")
+                status.text = "${accountLabel} | Cek video jalan…"
+                unlockSave(); scheduleUnlockDeadline()
                 handler.postDelayed(unlockPoll, 4000)
             }
         }
@@ -383,7 +482,7 @@ open class SlotActivity : Activity() {
         val f = Forwarder(a,
             {
                 AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it")
-                if (a.strict) runOnUiThread { probeExit() }
+                if (a.strict || unlockPhase != 0) runOnUiThread { probeExit() }
             },
             { n ->
                 AppLog.add(applicationContext, "WARN", "proxy", a.id,
@@ -408,6 +507,9 @@ open class SlotActivity : Activity() {
             if (dead) runOnUiThread { if (f === forwarder && !f.blocked) blockExit("proxy tidak bisa dipakai") }
         }
     }
+    // Health poll juga jalan selama cek video, bukan cuma mode ketat:
+    // proxy abort di tengah cek harus jadi hasil final proxy-gagal.
+    private fun healthWanted() = web != null && (account.strict || unlockPhase != 0)
 
     private val health = object : Runnable {
         override fun run() {
@@ -426,7 +528,7 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(health)
         handler.removeCallbacks(avatarRetry)
         handler.removeCallbacks(unlockPoll)
-        if (unlockMode && unlockPhase != 0) { unlockPhase = 0; Events.add(this, accountId, "unlock", "proxy-gagal"); UnlockQueue.pop(applicationContext, accountId) }
+        if (unlockPhase != 0) unlockFinish("proxy-gagal")
         web?.let { it.stopLoading(); root.removeView(it); it.destroy() }
         web = null
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
@@ -512,7 +614,7 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(watch)
         handler.postDelayed(watch, 6000)
         handler.removeCallbacks(health)
-        if (a.strict) handler.postDelayed(health, 30000)
+        if (a.strict || unlockPhase != 0) handler.postDelayed(health, 30000)
     }
 
     private fun applyCookies(id: String) {
@@ -533,6 +635,36 @@ open class SlotActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
-    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000); handler.removeCallbacks(health); if (web != null && account.strict) handler.post(health); if (unlockPhase != 0) { handler.removeCallbacks(unlockPoll); handler.postDelayed(unlockPoll, 2000) } }
-    override fun onPause() { handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry); handler.removeCallbacks(health); handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onResume() {
+        super.onResume(); web?.onResume()
+        handler.removeCallbacks(watch); handler.postDelayed(watch, 3000)
+        handler.removeCallbacks(approve); handler.postDelayed(approve, 5000)
+        handler.removeCallbacks(health); if (healthWanted()) handler.post(health)
+        handler.removeCallbacks(avatarRetry)
+        if (!Avatars.recentlyChecked(applicationContext, accountId))
+            handler.postDelayed(avatarRetry, 3000)
+        if (unlockPhase != 0) {
+            // Deadline dicek duluan saat resume; lewat = hasil final, bukan gantung.
+            if (System.currentTimeMillis() > unlockDeadline) unlockFinish("belum-jelas")
+            else {
+                scheduleUnlockDeadline()
+                handler.removeCallbacks(unlockPoll); handler.postDelayed(unlockPoll, 2000)
+            }
+        }
+    }
+    override fun onPause() {
+        // Poll halaman berhenti, tapi deadline-check TIDAK dimatikan dan state
+        // disimpan: hasil final tetap tercatat walau user pindah app/slot.
+        unlockSave(); scheduleUnlockDeadline()
+        handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry)
+        handler.removeCallbacks(health); handler.removeCallbacks(watch)
+        handler.removeCallbacks(approve); web?.onPause()
+        CookieManager.getInstance().flush(); super.onPause()
+    }
+    override fun onDestroy() {
+        // Slot ditutup user/sistem di tengah cek: finalisasi sekarang,
+        // jangan tinggalkan kartu "jalan" dan antrian bulk macet.
+        if (unlockPhase != 0 && !unlockFinalDone) unlockFinish("belum-jelas")
+        super.onDestroy()
+    }
 }

@@ -1,0 +1,112 @@
+package id.apu.musecontrol
+
+import android.content.Context
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Quota per akun dari halaman Settings/Usage muse.ai, dibaca di WebView
+ * akun itu sendiri (proxy akun yang sama). Cookie/token tidak keluar app,
+ * tidak ada navigasi paksa: capture hanya saat user membuka Settings/Usage
+ * atau dialog usage tampil. Token tidak dikarang, hanya persen/reset/tier
+ * yang terbaca labelnya.
+ */
+data class QuotaInfo(
+    val percentUsed: Int,
+    val reset: String = "",
+    val tier: String = "",
+    val checkedAt: Long = 0L,
+) {
+    val percentLeft: Int get() = (100 - percentUsed).coerceIn(0, 100)
+    fun label(): String {
+        val time = if (checkedAt > 0)
+            SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(checkedAt)) else ""
+        return listOfNotNull(
+            "Quota $percentUsed% terpakai · sisa $percentLeft%",
+            reset.takeIf { it.isNotEmpty() }?.let { "reset $it" },
+            tier.takeIf { it.isNotEmpty() },
+            time.takeIf { it.isNotEmpty() }?.let { "dicek $it" },
+        ).joinToString(" · ")
+    }
+}
+
+object QuotaCache {
+    private fun safe(id: String) = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+    private fun file(c: Context, id: String) = File(c.filesDir, "quota_${safe(id)}")
+    private fun statusFile(c: Context, id: String) = File(c.filesDir, "quota_status_${safe(id)}")
+
+    fun save(c: Context, id: String, q: QuotaInfo) {
+        runCatching {
+            file(c, id).writeText(listOf(
+                q.percentUsed.toString(), q.reset.replace("\n", " "),
+                q.tier.replace("\n", " "), q.checkedAt.toString()).joinToString("\n"))
+            statusFile(c, id).delete()
+        }
+    }
+    fun load(c: Context, id: String): QuotaInfo? = runCatching {
+        val v = file(c, id).readLines()
+        QuotaInfo(v[0].toInt().coerceIn(0, 100), v.getOrElse(1) { "" },
+            v.getOrElse(2) { "" }, v.getOrElse(3) { "0" }.toLong())
+    }.getOrNull()
+    fun saveReason(c: Context, id: String, reason: String) {
+        runCatching { statusFile(c, id).writeText(
+            reason.filter { it.isLetterOrDigit() || it == '-' }.take(40)) }
+    }
+    fun reason(c: Context, id: String): String =
+        runCatching { statusFile(c, id).readText().trim() }.getOrDefault("")
+            .ifEmpty { "belum-buka-usage" }
+    fun delete(c: Context, id: String) {
+        runCatching { file(c, id).delete(); statusFile(c, id).delete() }
+    }
+}
+
+/** Parser label quota EN/ID. Persen acak tanpa label usage tidak dihitung. */
+fun parseQuotaText(raw: String): QuotaInfo? {
+    val text = raw.replace(Regex("\\s+"), " ").trim()
+    if (text.isEmpty()) return null
+    val lower = text.lowercase()
+    if (!Regex("usage|quota|kuota|penggunaan|limit|batas").containsMatchIn(lower)) return null
+    fun pct(v: String?): Int? = v?.toIntOrNull()?.takeIf { it in 0..100 }
+    val used = pct(Regex("(\\d{1,3})\\s*%\\s*(used|terpakai|digunakan)")
+        .find(lower)?.groupValues?.get(1))
+        ?: pct(Regex("(?:usage|quota|kuota|penggunaan|limit|batas)[^%]{0,40}?(\\d{1,3})\\s*%")
+            .find(lower)?.groupValues?.get(1))
+    val left = pct(Regex("(\\d{1,3})\\s*%\\s*(remaining|left|sisa|tersisa)")
+        .find(lower)?.groupValues?.get(1))
+        ?: pct(Regex("(?:remaining|left|sisa|tersisa)[^%]{0,30}?(\\d{1,3})\\s*%")
+            .find(lower)?.groupValues?.get(1))
+    // sisa/remaining dicek duluan: pola label-dulu bisa salah ambil persen sisa
+    val percentUsed = left?.let { 100 - it } ?: used ?: return null
+    val reset = Regex(
+        "(?:resets?(?:\\s+at|\\s+on)?|reset\\s+(?:pada|di|tanggal)?|berakhir(?:\\s+pada)?|renews?(?:\\s+on)?)\\s*[:\\-]?\\s*([^|•·]{3,48})",
+        RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.trim()
+        ?.trimEnd('.', ',', ';')?.take(48) ?: ""
+    val tier = Regex(
+        "(?:plan|tier|paket|langganan|subscription)\\s*[:\\-]?\\s*(Free|Pro|Plus|Team|Enterprise|Gratis)",
+        RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+        ?.replaceFirstChar { it.uppercase() } ?: ""
+    return QuotaInfo(percentUsed, reset, tier)
+}
+
+/** Teks sekitar label usage saja (maks 800 char), bukan isi chat. */
+val QUOTA_JS = """
+(()=>{try{
+const path=(location.pathname||'').toLowerCase();
+const onUsage=/settings|usage|quota|billing|subscription|plan/.test(path);
+const label=/(usage|quota|kuota|penggunaan)/i;
+const roots=onUsage?[document.body]:
+  [...document.querySelectorAll('[role=dialog],[role=menu],nav,aside,header')];
+let best='';
+for(const r of roots){if(!r)continue;
+  const t=(r.innerText||'').replace(/\s+/g,' ');
+  if(!label.test(t)||!/\d{1,3}\s*%/.test(t))continue;
+  const i=t.search(label);
+  const snip=t.slice(Math.max(0,i-160),i+640);
+  if(snip.length>best.length)best=snip;
+}
+if(best)return JSON.stringify({ok:1,text:best.slice(0,800)});
+return JSON.stringify({ok:0,reason:onUsage?'label-tidak-ketemu':'belum-buka-usage'});
+}catch(e){return JSON.stringify({ok:0,reason:'js-error'})}})()
+""".trimIndent()

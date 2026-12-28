@@ -50,7 +50,7 @@ val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0x
 
 fun statusColor(status: String?) = when (status) {
     "Hidup" -> Color(0xFF7DDC8B); "Mati" -> Color(0xFFFF8A80)
-    "Captcha" -> Color(0xFFFFD166); else -> Color(0xFF9E9AA7)
+    "Captcha" -> Color(0xFFFFD166); else -> Color(0xFFB8B3C4)
 }
 
 @Composable fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
@@ -91,10 +91,10 @@ fun accountInitials(label: String): String {
     return if (digit != null && clean.any { it.isLetter() }) "$letter$digit" else letter
 }
 
-@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null) {
+@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null, size: androidx.compose.ui.unit.Dp = 56.dp) {
     val accent = accountAccent(accountId)
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.BottomEnd) {
-        Box(Modifier.size(48.dp).clip(CircleShape)
+    Box(Modifier.size(size), contentAlignment = Alignment.BottomEnd) {
+        Box(Modifier.size(size).clip(CircleShape)
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center) {
@@ -121,8 +121,14 @@ fun accountInitials(label: String): String {
             else Text(accountInitials(label), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = accent)
         }
-        Box(Modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
-            .padding(2.dp).clip(CircleShape).background(statusColor(status)))
+        // Status tidak warna saja: simbol beda per status.
+        Box(Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+            .padding(2.dp).clip(CircleShape).background(statusColor(status)),
+            contentAlignment = Alignment.Center) {
+            Text(when (status) { "Hidup" -> "●"; "Mati" -> "×"; "Captcha" -> "!"; else -> "?" },
+                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                color = Color(0xFF14121A))
+        }
     }
 }
 

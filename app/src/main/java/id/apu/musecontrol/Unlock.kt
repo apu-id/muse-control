@@ -27,20 +27,50 @@ object UnlockQueue {
     fun clear(c: Context) { file(c).delete() }
 }
 
+/**
+ * State cek video persisten per akun: fase/deadline/penanda terkirim saja,
+ * tanpa isi chat/token. Pause, pindah slot, atau proses mati tidak boleh
+ * menghilangkan hasil final dan tidak boleh memicu kirim ulang.
+ */
+data class UnlockState(val phase: Int, val deadline: Long, val sentAt: Long,
+                       val tries: Int, val sawBusy: Boolean)
+object UnlockStateStore {
+    private fun file(c: Context, id: String) =
+        File(c.filesDir, "unlock_state_" + id.filter { it.isLetterOrDigit() || it == '-' || it == '_' })
+    fun save(c: Context, id: String, s: UnlockState) {
+        runCatching { file(c, id).writeText(
+            listOf(s.phase, s.deadline, s.sentAt, s.tries, if (s.sawBusy) 1 else 0)
+                .joinToString("\n")) }
+    }
+    fun load(c: Context, id: String): UnlockState? = runCatching {
+        val v = file(c, id).readLines()
+        UnlockState(v[0].toInt(), v[1].toLong(), v[2].toLong(), v[3].toInt(), v[4] == "1")
+            .takeIf { it.phase in 1..4 && it.deadline > 0 }
+    }.getOrNull()
+    fun clear(c: Context, id: String) { runCatching { file(c, id).delete() } }
+    /** Akun dengan state kedaluwarsa (buat finalisasi dari Main sesudah proses mati). */
+    fun expired(c: Context): List<String> =
+        (c.filesDir.listFiles { f -> f.name.startsWith("unlock_state_") } ?: emptyArray())
+            .mapNotNull { f ->
+                val id = f.name.removePrefix("unlock_state_")
+                load(c, id)?.takeIf { System.currentTimeMillis() > it.deadline }?.let { id }
+            }
+}
+
 /** Label hasil per akun buat kartu. Kode saja, isi chat tidak pernah disimpan/di-log. */
 fun unlockLabel(code: String): String = when (code) {
     "bisa" -> "Video bisa"
     "locked-403" -> "Masih locked (403)"
-    "perlu-login" -> "Unlock: perlu login"
-    "captcha" -> "Unlock: captcha"
-    "exit-bukan-resmi" -> "Unlock: exit bukan negara resmi"
-    "tanpa-proxy" -> "Unlock: tanpa proxy, berhenti"
-    "proxy-gagal" -> "Unlock: proxy gagal"
-    "composer-tidak-ada" -> "Unlock: kolom chat tidak ketemu"
-    "kirim-gagal" -> "Unlock: kirim gagal"
-    "belum-jelas" -> "Unlock: hasil belum jelas"
-    "jalan" -> "Unlock jalan…"
-    else -> "Unlock: $code"
+    "perlu-login" -> "Cek video: perlu login"
+    "captcha" -> "Cek video: captcha"
+    "exit-bukan-resmi" -> "Cek video: exit bukan negara resmi"
+    "tanpa-proxy" -> "Cek video: tanpa proxy, berhenti"
+    "proxy-gagal" -> "Cek video: proxy gagal"
+    "composer-tidak-ada" -> "Cek video: kolom chat tidak ketemu"
+    "kirim-gagal" -> "Cek video: kirim gagal"
+    "belum-jelas" -> "Belum diketahui"
+    "jalan" -> "Cek video jalan…"
+    else -> "Cek video: $code"
 }
 
 const val UNLOCK_PHRASE = "Good news—I've unlocked your video restriction feature."
@@ -91,7 +121,6 @@ const t=(document.body?document.body.innerText:'').toLowerCase();
 const base=window.__mcBase||{v:0,l:false};
 const locked=/video_not_available|video generation isn't available|video generation is not available|isn't available in your country|not available in your country|tidak tersedia di negara/.test(t);
 if(locked&&!base.l)return 'locked-403';
-if(false&&/video_not_available|video generation isn't available|video generation is not available|isn't available in your country|not available in your country|tidak tersedia di negara/.test(t))return 'locked-403';
 const vids=[...document.querySelectorAll('video')].filter(e=>e.getClientRects().length);
 if(vids.length>base.v)return 'bisa';
 const btns=[...document.querySelectorAll('button,[role=button]')].filter(e=>e.getClientRects().length);

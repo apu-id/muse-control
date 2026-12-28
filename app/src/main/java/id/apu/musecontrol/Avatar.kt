@@ -169,44 +169,80 @@ try{McAvatar.ping('mulai')}catch(e){return 'bridge-ping-'+(e&&e.name||'error')}
 if(!/(^|\.)muse\.ai$/i.test(location.hostname)){fail('host');return 'host-salah';}
 const bad=/(logo|icon|sprite|emoji|favicon|banner|cover|background|placeholder)/i;
 const good=/(avatar|profile|user|account|photo|picture|muse)/i;
-const items=[];
-const add=(src,el,bonus)=>{if(!src)return;src=(''+src).trim();
+const items=[];const counts={img:0,vid:0,bg:0,canvas:0,svg:0};
+// Kumpulkan root termasuk shadow DOM (avatar bisa di dalam web component).
+const roots=[document];
+const walk=r=>{try{r.querySelectorAll('*').forEach(el=>{
+  if(el.shadowRoot){roots.push(el.shadowRoot);walk(el.shadowRoot);}});}catch(e){}};
+walk(document);
+const q=sel=>roots.flatMap(r=>{try{return [...r.querySelectorAll(sel)]}catch(e){return []}});
+const add=(src,el,bonus,kind)=>{if(!src)return;src=(''+src).trim();
  if(!src||src.startsWith('data:image/svg'))return;
- const r=el.getBoundingClientRect();
- if(r.width<16||r.height<16||r.width>200||r.height>200)return;
+ const r=el.getBoundingClientRect?el.getBoundingClientRect():{width:0,height:0,top:0,left:0,right:0};
+ const w=r.width||el.naturalWidth||0,h=r.height||el.naturalHeight||0;
+ if(w<12||h<12||w>240||h>240)return;
  const text=((el.alt||'')+' '+(el.getAttribute&&el.getAttribute('aria-label')||'')+' '+(typeof el.className==='string'?el.className:'')+' '+src);
  let s=bonus||0;
  if(good.test(text))s+=50;
  if(/avatar|profile/i.test(text))s+=40;
  if(bad.test(text))s-=70;
- if(Math.abs(r.width-r.height)<10)s+=30;
- if(r.width>=24&&r.width<=96)s+=20;
- if(r.top>=0&&r.top<320)s+=15;
- if(r.left<360||r.right>innerWidth-360)s+=10;
+ if(Math.abs(w-h)<12)s+=30;
+ if(w>=20&&w<=110)s+=20;
+ if(r.top>=0&&r.top<360)s+=15;
+ if(r.left<380||r.right>innerWidth-380)s+=10;
  try{const st=getComputedStyle(el);
-  if(parseFloat(st.borderRadius)>=Math.min(r.width,r.height)/3)s+=15;}catch(e){}
+  if(parseFloat(st.borderRadius)>=Math.min(w,h)/3)s+=15;}catch(e){}
+ counts[kind]=(counts[kind]||0)+1;
  items.push({src,s});};
-document.querySelectorAll('img').forEach(img=>{
- add(img.currentSrc||img.src,img,0);
+q('img').forEach(img=>{
+ add(img.currentSrc||img.src||img.getAttribute('data-src'),img,0,'img');
  const ss=img.getAttribute('srcset')||'';
- ss.split(',').forEach(p=>add(p.trim().split(/\s+/)[0],img,5));
- const par=img.closest('button,a,[role=button]');
- if(par)add(img.currentSrc||img.src,par,25);
+ ss.split(',').forEach(p=>add(p.trim().split(/\s+/)[0],img,5,'img'));
+ const par=img.closest&&img.closest('button,a,[role=button]');
+ if(par)add(img.currentSrc||img.src,par,25,'img');
 });
-document.querySelectorAll('video').forEach(v=>{
- add(v.currentSrc||v.src,v,20);
- v.querySelectorAll('source').forEach(s=>add(s.src,v,20));
- const par=v.closest('button,a,[role=button]');
- if(par)add(v.currentSrc||v.src,par,25);
+q('picture source').forEach(srcEl=>{
+ const ss=srcEl.getAttribute('srcset')||'';
+ ss.split(',').forEach(p=>add(p.trim().split(/\s+/)[0],srcEl.parentElement||srcEl,10,'img'));
 });
-document.querySelectorAll('button,a,[role=button],[role=img],div,span').forEach(el=>{
- try{const bg=getComputedStyle(el).backgroundImage||'';
+q('video').forEach(v=>{
+ add(v.currentSrc||v.src,v,20,'vid');
+ v.querySelectorAll('source').forEach(x=>add(x.src,v,20,'vid'));
+ if(v.poster)add(v.poster,v,15,'vid');
+ const par=v.closest&&v.closest('button,a,[role=button]');
+ if(par)add(v.currentSrc||v.src,par,25,'vid');
+});
+q('svg image').forEach(im=>{
+ add(im.getAttribute('href')||im.getAttribute('xlink:href'),im.closest('svg')||im,10,'svg');
+});
+q('button,a,[role=button],[role=img],div,span').forEach(el=>{
+ try{for(const pseudo of [null,'::before','::after']){
+  const bg=getComputedStyle(el,pseudo).backgroundImage||'';
   const m=bg.match(/url\(["']?([^"')]+)["']?\)/);
-  if(m)add(m[1],el,10);}catch(e){}
+  if(m)add(m[1],el,pseudo?5:10,'bg');
+ }}catch(e){}
+});
+// Canvas avatar: hanya yang dekat label profil/avatar atau bentuk bulat.
+let canvasData='';
+q('canvas').forEach(cv=>{
+ try{const r=cv.getBoundingClientRect();
+  if(r.width<16||r.height<16||r.width>200||Math.abs(r.width-r.height)>14)return;
+  const near=((cv.getAttribute('aria-label')||'')+' '+(cv.className||'')+' '+
+    ((cv.closest('[aria-label]')||{}).getAttribute?cv.closest('[aria-label]').getAttribute('aria-label'):''));
+  const round=parseFloat(getComputedStyle(cv).borderRadius)>=Math.min(r.width,r.height)/3;
+  if(!good.test(near)&&!round)return;
+  counts.canvas++;
+  if(!canvasData)canvasData=cv.toDataURL('image/png');
+ }catch(e){}
 });
 const sorted=items.sort((a,b)=>b.s-a.s);
 const pick=sorted.find(x=>x.s>15)||sorted.find(x=>x.s>0);
-if(!pick){fail('tidak-ada-kandidat-'+items.length);return 'kandidat-0-dari-'+items.length;}
+if(!pick){
+ if(canvasData){try{McAvatar.saveData(canvasData)}catch(e){fail('canvas-bridge')}
+   return 'kandidat-canvas';}
+ const code='kandidat-0-img'+counts.img+'-vid'+counts.vid+'-bg'+counts.bg+'-canvas'+counts.canvas;
+ fail(code);return code;
+}
 const sendUrl=()=>{try{McAvatar.saveUrl(pick.src)}catch(e){fail('bridge-saveurl-'+(e&&e.name||'error'))}};
 try{
   fetch(pick.src,{credentials:'include'}).then(r=>{if(!r.ok)throw new Error('http');return r.blob();})
