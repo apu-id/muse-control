@@ -1,4 +1,7 @@
 # Changelog
+- 0.6.0: transisi, animasi status, skeleton, haptik, filter status, urut terakhir dibuka, tombol muat ulang, bilah progres.
+- 0.5.6: saklar per akun "Tolak jika exit gagal" (default mati).
+- 0.5.5: proxy cadangan per akun dengan failover fail-closed; password proxy disamarkan saat diketik.
 - 0.5.4: edit proxy tanpa hapus akun, perbaikan status sesi di halaman login.
 - 0.5: panel log (per akun dan global, filter level, salin, bagikan, ekspor, hapus), log berukuran terbatas.
 - 0.4: tema gelap, kartu akun, exit terakhir di kartu, ikon, empty state, form tambah dan pengaturan dilipat.

@@ -48,3 +48,11 @@ Log aplikasi meredaksi rahasia, tapi periksa file ekspor log sebelum membagikann
 
 ## Edit proxy
 Atur > isi "Proxy baru" > Simpan. Kosong = tetap, "-" = tanpa proxy. Akun dan sesi login tidak dihapus; halaman akun dimulai ulang saat dibuka lagi.
+
+## Proxy cadangan
+Atur > isi "Proxy cadangan baru" > Simpan ("-" menghapus). Butuh proxy utama. Cadangan dipakai hanya jika proxy utama
+gagal uji ke ipinfo.io:443. Setelah pindah, tetap di cadangan sampai halaman akun dimulai ulang. Kalau keduanya mati,
+koneksi ditolak; tidak pernah langsung. Ekspor/backup memuat kedua proxy hanya di dalam file terenkripsi.
+
+## Tolak jika exit gagal
+Atur > nyalakan saklar > Simpan. Default mati. Saat menyala: hanya proxy utama, halaman ditutup jika proxy gagal, akun tanpa proxy ditolak. Saat mati, akun berproxy tetap tidak pernah langsung.
