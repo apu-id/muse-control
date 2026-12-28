@@ -10,8 +10,8 @@ android {
         applicationId = "id.apu.musecontrol"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.5.4"
+        versionCode = 12
+        versionName = "0.6.0"
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
     buildFeatures { compose = true }
@@ -28,5 +28,6 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.work:work-runtime:2.10.0")
     implementation("androidx.core:core:1.15.0")
+    implementation("androidx.compose.animation:animation")
     testImplementation("junit:junit:4.13.2")
 }
