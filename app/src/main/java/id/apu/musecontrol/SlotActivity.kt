@@ -52,6 +52,12 @@ open class SlotActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var accountId = ""
     private var accountLabel = ""
+    // Host terakhir, ditulis dari UI thread. Bridge JS jalan di thread lain dan
+    // WebView.url hanya boleh dibaca dari UI thread (di luar itu exception,
+    // dulu ketelan JS sehingga log avatar nol). Bridge cukup baca cache ini.
+    @Volatile private var lastHost = ""
+    private var avatarBridge: AvatarBridge? = null
+    private val avatarPingLogged = AtomicBoolean(false)
 
     private val approve = object : Runnable {
         override fun run() {
@@ -79,6 +85,7 @@ open class SlotActivity : Activity() {
 
     private fun checkStatus(w: WebView) {
         val url = w.url ?: return
+        lastHost = Uri.parse(url).host?.lowercase() ?: ""
         if (url.contains("checkpoint") || url.contains("captcha")) report("Captcha")
         else if (!onMuse(url)) report("Mati")
         else w.evaluateJavascript(STATUS_JS) {
@@ -98,49 +105,103 @@ open class SlotActivity : Activity() {
     }
 
     private var lastAvatarAt = 0L
+    private var avatarTries = 0
+
+    private val avatarRetry = object : Runnable {
+        override fun run() {
+            val w = web ?: return
+            if (Avatars.load(applicationContext, accountId) != null) { avatarTries = 0; return }
+            if (avatarTries < 12) captureAvatar(w)
+        }
+    }
 
     private fun captureAvatar(w: WebView) {
         val now = System.currentTimeMillis()
         if (Avatars.load(applicationContext, accountId) != null && now - lastAvatarAt < 3_600_000) return
         if (now - lastAvatarAt < 10_000 || !onMuse(w.url)) return
         lastAvatarAt = now
-        w.evaluateJavascript(AVATAR_JS, null)
+        avatarTries++
+        // Log dulu sebelum evaluate: kalau sesudah ini tidak ada baris avatar js/bridge,
+        // berarti evaluate sendiri yang tidak jalan.
+        AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar capture mulai percobaan $avatarTries")
+        runCatching {
+            w.evaluateJavascript(AVATAR_JS) { result ->
+                val code = (result ?: "null").trim('"')
+                    .replace(Regex("[^A-Za-z0-9-]"), "").take(60).ifEmpty { "kosong" }
+                AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar js: $code")
+            }
+        }.onFailure {
+            AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                "avatar gagal: evaluate-" + it.javaClass.simpleName)
+        }
+        handler.removeCallbacks(avatarRetry)
+        handler.postDelayed(avatarRetry, 12_000)
     }
 
     inner class AvatarBridge {
+        private fun onMuseCached() = lastHost == "muse.ai" || lastHost.endsWith(".muse.ai")
+
+        @JavascriptInterface fun ping(code: String) {
+            if (avatarPingLogged.compareAndSet(false, true))
+                AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar bridge ok")
+        }
+
         @JavascriptInterface fun fail(code: String) {
-            if (!onMuse(web?.url)) return
-            AppLog.add(applicationContext, "WARN", "avatar", accountId,
-                "avatar gagal: " + code.replace(Regex("[^a-z0-9-]"), "").take(40))
+            runCatching {
+                if (!onMuseCached()) return
+                AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                    "avatar gagal: " + code.replace(Regex("[^A-Za-z0-9-]"), "").take(60))
+            }.onFailure {
+                AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                    "avatar gagal: bridge-" + it.javaClass.simpleName)
+            }
         }
 
         @JavascriptInterface fun saveData(dataUrl: String) {
-            if (!onMuse(web?.url)) return
-            if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl))
-                AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
-            else AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: data")
+            runCatching {
+                if (!onMuseCached()) return
+                if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl)) {
+                    avatarTries = 0
+                    AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
+                } else AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: data")
+            }.onFailure {
+                AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                    "avatar gagal: bridge-" + it.javaClass.simpleName)
+            }
         }
 
         @JavascriptInterface fun saveUrl(url: String) {
-            if (!onMuse(web?.url)) return
-            val uri = Uri.parse(url)
-            val host = uri.host?.lowercase() ?: return
-            // Hanya https publik; unduh lewat proxy akun, jangan pernah direct kalau akun berproxy.
-            if (uri.scheme != "https" || host == "localhost" || host.endsWith(".local")) return
-            if (account.type != "none" && forwarder == null) return
-            thread {
-                val ok = runCatching {
-                    val conn = if (account.type == "none") URL(url).openConnection()
-                        else URL(url).openConnection(Proxy(Proxy.Type.HTTP,
-                            InetSocketAddress("127.0.0.1", forwarder!!.port)))
-                    conn.connectTimeout = 15000; conn.readTimeout = 15000
-                    CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
-                    conn.getInputStream().use { input ->
-                        val bytes = input.readBytes()
-                        Avatars.saveBytes(applicationContext, accountId, bytes)
-                    }
-                }.getOrDefault(false)
-                AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
+            runCatching {
+                if (!onMuseCached()) return
+                val uri = Uri.parse(url)
+                val host = uri.host?.lowercase() ?: return
+                // Hanya https publik; unduh lewat proxy akun, jangan pernah direct kalau akun berproxy.
+                if (uri.scheme != "https" || host == "localhost" || host.endsWith(".local")) {
+                    AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: url-ditolak")
+                    return
+                }
+                if (account.type != "none" && forwarder == null) {
+                    AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: proxy-belum-siap")
+                    return
+                }
+                thread {
+                    val ok = runCatching {
+                        val conn = if (account.type == "none") URL(url).openConnection()
+                            else URL(url).openConnection(Proxy(Proxy.Type.HTTP,
+                                InetSocketAddress("127.0.0.1", forwarder!!.port)))
+                        conn.connectTimeout = 15000; conn.readTimeout = 15000
+                        CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
+                        conn.getInputStream().use { input ->
+                            val bytes = input.readBytes()
+                            Avatars.saveBytes(applicationContext, accountId, bytes)
+                        }
+                    }.getOrDefault(false)
+                    if (ok) avatarTries = 0
+                    AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
+                }
+            }.onFailure {
+                AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                    "avatar gagal: bridge-" + it.javaClass.simpleName)
             }
         }
     }
@@ -264,6 +325,7 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(watch)
         handler.removeCallbacks(approve)
         handler.removeCallbacks(health)
+        handler.removeCallbacks(avatarRetry)
         web?.let { it.stopLoading(); root.removeView(it); it.destroy() }
         web = null
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
@@ -305,6 +367,10 @@ open class SlotActivity : Activity() {
         showSkeleton(false)
         val w = WebView(this)
         web = w
+        // Bridge terdaftar paling awal, sebelum loadUrl apa pun.
+        avatarBridge = AvatarBridge()
+        w.addJavascriptInterface(avatarBridge!!, "McAvatar")
+        AppLog.add(this, "DEBUG", "avatar", a.id, "avatar bridge terdaftar")
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         if (a.type != "none") {
@@ -314,7 +380,6 @@ open class SlotActivity : Activity() {
                 "for(const k of ['RTCPeerConnection','webkitRTCPeerConnection'])" +
                 "Object.defineProperty(window,k,{value:undefined,configurable:false});", setOf("*"))
         }
-        w.addJavascriptInterface(AvatarBridge(), "McAvatar")
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
@@ -329,8 +394,10 @@ open class SlotActivity : Activity() {
                 return false
             }
             override fun onPageFinished(view: WebView, url: String) {
+                lastHost = Uri.parse(url).host?.lowercase() ?: ""
                 // Host only: paths and queries can carry tokens.
                 AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
+                if (onMuse(url)) handler.postDelayed({ if (web === view) captureAvatar(view) }, 2500)
             }
         }
         root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -364,5 +431,5 @@ open class SlotActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
     override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000); handler.removeCallbacks(health); if (web != null && account.strict) handler.post(health) }
-    override fun onPause() { handler.removeCallbacks(health); handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onPause() { handler.removeCallbacks(avatarRetry); handler.removeCallbacks(health); handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
 }

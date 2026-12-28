@@ -48,28 +48,32 @@ object Avatars {
 
 /**
  * Cari gambar avatar: img, srcset, background-image, elemen profil.
- * Gagal dilaporkan sebagai kode alasan saja, URL tidak pernah masuk log.
+ * Nilai balik sinkron (kode aman, tanpa URL) dibaca callback evaluateJavascript,
+ * jadi kegagalan bridge pun tetap kelihatan di log. URL tidak pernah masuk log.
  */
 val AVATAR_JS = """
 (()=>{
+try{
+if(typeof McAvatar==='undefined'||!McAvatar)return 'bridge-tidak-ada';
 const fail=c=>{try{McAvatar.fail(c)}catch(e){}};
-if(!/(^|\.)muse\.ai$/i.test(location.hostname)){fail('host');return;}
+try{McAvatar.ping('mulai')}catch(e){return 'bridge-ping-'+(e&&e.name||'error')}
+if(!/(^|\.)muse\.ai$/i.test(location.hostname)){fail('host');return 'host-salah';}
 const bad=/(logo|icon|sprite|emoji|favicon|banner|cover|background|placeholder)/i;
 const good=/(avatar|profile|user|account|photo|picture|muse)/i;
 const items=[];
-const add=(src,el,bonus)=>{if(!src)return;src=src.trim();
+const add=(src,el,bonus)=>{if(!src)return;src=(''+src).trim();
  if(!src||src.startsWith('data:image/svg'))return;
  const r=el.getBoundingClientRect();
- if(r.width<16||r.height<16||r.width>160||r.height>160)return;
- const text=((el.alt||'')+' '+(el.getAttribute&&el.getAttribute('aria-label')||'')+' '+(el.className||'')+' '+src);
+ if(r.width<16||r.height<16||r.width>200||r.height>200)return;
+ const text=((el.alt||'')+' '+(el.getAttribute&&el.getAttribute('aria-label')||'')+' '+(typeof el.className==='string'?el.className:'')+' '+src);
  let s=bonus||0;
  if(good.test(text))s+=50;
  if(/avatar|profile/i.test(text))s+=40;
  if(bad.test(text))s-=70;
  if(Math.abs(r.width-r.height)<10)s+=30;
- if(r.width>=24&&r.width<=80)s+=20;
- if(r.top>=0&&r.top<260)s+=15;
- if(r.left<320||r.right>innerWidth-320)s+=10;
+ if(r.width>=24&&r.width<=96)s+=20;
+ if(r.top>=0&&r.top<320)s+=15;
+ if(r.left<360||r.right>innerWidth-360)s+=10;
  try{const st=getComputedStyle(el);
   if(parseFloat(st.borderRadius)>=Math.min(r.width,r.height)/3)s+=15;}catch(e){}
  items.push({src,s});};
@@ -80,15 +84,15 @@ document.querySelectorAll('img').forEach(img=>{
  const par=img.closest('button,a,[role=button]');
  if(par)add(img.currentSrc||img.src,par,25);
 });
-document.querySelectorAll('button,a,[role=button],div,span').forEach(el=>{
+document.querySelectorAll('button,a,[role=button],[role=img],div,span').forEach(el=>{
  try{const bg=getComputedStyle(el).backgroundImage||'';
   const m=bg.match(/url\(["']?([^"')]+)["']?\)/);
   if(m)add(m[1],el,10);}catch(e){}
 });
-const cands=items.filter(x=>x.s>15).sort((a,b)=>b.s-a.s);
-const pick=cands[0];
-if(!pick){fail('tidak-ada-kandidat-'+items.length);return;}
-const sendUrl=()=>{try{McAvatar.saveUrl(pick.src)}catch(e){fail('bridge')}};
+const sorted=items.sort((a,b)=>b.s-a.s);
+const pick=sorted.find(x=>x.s>15)||sorted.find(x=>x.s>0);
+if(!pick){fail('tidak-ada-kandidat-'+items.length);return 'kandidat-0-dari-'+items.length;}
+const sendUrl=()=>{try{McAvatar.saveUrl(pick.src)}catch(e){fail('bridge-saveurl-'+(e&&e.name||'error'))}};
 try{
   const im=new Image(); im.crossOrigin='anonymous';
   im.onload=()=>{try{
@@ -101,5 +105,7 @@ try{
   im.onerror=sendUrl;
   im.src=pick.src;
 }catch(e){sendUrl();}
+return 'kandidat-'+items.length+'-skor-'+pick.s;
+}catch(e){return 'js-error-'+(e&&e.name||'error');}
 })()
 """.trimIndent()
