@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
             }.getOrDefault("Lokasi ini tidak bisa dipakai untuk backup")
         }
         fun update(new: List<Account>) { list = new; store.save(new) }
+        var pendingImport by remember { mutableStateOf<Transfer.Parsed?>(null) }
         fun transfer(uri: Uri?, export: Boolean) {
             if (uri == null) return
             message = runCatching {
@@ -195,7 +196,6 @@ class MainActivity : ComponentActivity() {
         var unlockConfirm by remember { mutableStateOf<Account?>(null) }
         var bulkConfirm by remember { mutableStateOf(false) }
         var bulkRunning by remember { mutableStateOf(false) }
-        var pendingImport by remember { mutableStateOf<Transfer.Parsed?>(null) }
         // State cek yang kedaluwarsa saat slot pause/proses mati: catat hasil
         // final belum-jelas di sini, jangan biarkan kartu "jalan" selamanya.
         LaunchedEffect(tick) {
