@@ -79,4 +79,10 @@ class RulesTest {
         assertTrue(deny.containsMatchIn("Run shell command"))
         assertTrue(deny.containsMatchIn("Hapus file"))
     }
+
+    @Test fun proxyPasteWrap() {
+        val p = parseProxy("wss://jp.example/ws?k=abc\n def")!!
+        assertEquals("abcdef", p.pass)
+        assertEquals("/ws", p.path)
+    }
 }
