@@ -30,7 +30,7 @@ fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 
 /** Hides the password part of a proxy URL while typing. Keeps the text length. */
 val MaskProxyPassword = VisualTransformation { text ->
-    val range = Regex("://[^:@/]*:([^@]*)").find(text.text)?.groups?.get(1)?.range
+    val range = (Regex("[?&]k=([^&\\s]+)").find(text.text) ?: Regex("://([^:@/]+)@").find(text.text) ?: Regex("://[^:@/]*:([^@]*)").find(text.text))?.groups?.get(1)?.range
     val shown = if (range == null || range.isEmpty()) text.text
         else text.text.replaceRange(range, "•".repeat(range.count()))
     TransformedText(AnnotatedString(shown), OffsetMapping.Identity)

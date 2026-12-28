@@ -12,23 +12,23 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** type is "none", "socks5" or "http". */
+/** type is "none", "socks5", "http", "ws" or "wss". path only for ws/wss. */
 data class Account(
     val id: String, val label: String, val type: String = "none",
     val host: String = "", val port: Int = 0, val user: String = "", val pass: String = "",
     val quota: String = "", val reset: String = "",
     val group: String = "Bebas", val pinned: Boolean = false,
     val backup: String = "",
-    val strict: Boolean = false
+    val strict: Boolean = false, val path: String = "/ws"
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("label", label).put("type", type)
-        .put("host", host).put("port", port).put("user", user).put("pass", pass).put("quota", quota).put("reset", reset).put("group", group).put("pinned", pinned).put("backup", backup).put("strict", strict)
+        .put("host", host).put("port", port).put("user", user).put("pass", pass).put("quota", quota).put("reset", reset).put("group", group).put("pinned", pinned).put("backup", backup).put("strict", strict).put("path", path)
     companion object {
         fun from(o: JSONObject) = Account(o.getString("id"), o.getString("label"), o.getString("type"),
             o.getString("host"), o.getInt("port"), o.getString("user"), o.getString("pass"),
             o.optString("quota"), o.optString("reset"),
             o.optString("group", "Bebas"), o.optBoolean("pinned"),
-            o.optString("backup"), o.optBoolean("strict"))
+            o.optString("backup"), o.optBoolean("strict"), o.optString("path", "/ws"))
     }
 }
 

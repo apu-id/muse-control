@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter
 fun redact(text: String): String = text
     .replace(Regex("\\s+"), " ")
     .replace(Regex("://[^/@ ]+@"), "://***@")
+    .replace(Regex("([?&]k=)[^& ]+"), "$1***")
     .replace(Regex("(?i)(password|passwd|pass|token|cookie|otp|secret|authorization|session|sid) ?[=:].*"), "$1=***")
     .replace(Regex("[A-Za-z0-9_+/=.\\-]{32,}"), "***")
     .replace(Regex("\\b\\d{6,8}\\b"), "***")

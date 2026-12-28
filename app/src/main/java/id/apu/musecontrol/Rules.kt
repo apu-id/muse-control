@@ -31,10 +31,17 @@ object Vault {
 }
 
 data class ProxySpec(val type: String, val host: String = "", val port: Int = 0,
-                     val user: String = "", val pass: String = "")
+                     val user: String = "", val pass: String = "", val path: String = "/ws")
 
+/** socks5/http as before. wss://host[/path][?k=token] or wss://token@host[/path]; ws:// for local tests. */
 fun parseProxy(text: String): ProxySpec? {
     if (text.isEmpty()) return ProxySpec("none")
+    Regex("^(wss?)://(?:([^:@/?]+)@)?([^:/@?]+)(?::(\\d{1,5}))?(/[^?\\s]*)?(?:\\?k=([^&\\s]+))?$").find(text)?.let { m ->
+        val (type, tokenAt, host, portS, path, tokenQ) = m.destructured
+        val port = portS.toIntOrNull() ?: if (type == "wss") 443 else 80
+        if (port !in 1..65535) return null
+        return ProxySpec(type, host, port, "", tokenQ.ifEmpty { tokenAt }, path.ifEmpty { "/ws" })
+    }
     val m = Regex("^(socks5|http)://(?:([^:@]+):([^@]*)@)?([^:/@]+):(\\d{1,5})$").find(text) ?: return null
     val (type, user, pass, host, port) = m.destructured
     if (port.toInt() !in 1..65535) return null
@@ -84,7 +91,7 @@ fun editProxy(a: Account, input: String): Account? {
     val text = input.trim()
     if (text.isEmpty()) return a
     val p = (if (text == "-") ProxySpec("none") else parseProxy(text)) ?: return null
-    return a.copy(type = p.type, host = p.host, port = p.port, user = p.user, pass = p.pass,
+    return a.copy(type = p.type, host = p.host, port = p.port, user = p.user, pass = p.pass, path = p.path,
         backup = if (p.type == "none") "" else a.backup)
 }
 

@@ -156,13 +156,13 @@ class MainActivity : ComponentActivity() {
                     OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
                     OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = true,
                         visualTransformation = MaskProxyPassword,
-                        label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("socks5://user:pass@host:port") })
+                        label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("wss://host/ws?k=token") })
                     Button({
                         val p = parseProxy(proxy.trim())
                         if (label.isBlank() || p == null) message = "Label atau format proxy salah"
                         else {
                             val id = UUID.randomUUID().toString().replace("-", "")
-                            update(list + Account(id, label.trim(), p.type, p.host, p.port, p.user, p.pass))
+                            update(list + Account(id, label.trim(), p.type, p.host, p.port, p.user, p.pass, path = p.path))
                             label = ""; proxy = ""; message = ""; showAdd = false
                         }
                     }) { Text("Simpan akun") }
@@ -314,7 +314,7 @@ class MainActivity : ComponentActivity() {
                         if (edited == null) { backupError = true; return@save }
                         val changed = edited != a || strict != a.strict
                         update(list.map { if (it.id == a.id) it.copy(type = edited.type, host = edited.host, port = edited.port,
-                            user = edited.user, pass = edited.pass, backup = edited.backup, strict = strict, label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
+                            user = edited.user, pass = edited.pass, path = edited.path, backup = edited.backup, strict = strict, label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
                             quota = quota.trim(), reset = reset.trim()) else it })
                         if (changed) {
                             Slots.stop(this@MainActivity, a.id)

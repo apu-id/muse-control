@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 
 /** Loopback CONNECT proxy that only ever dials the upstream proxy (fail-closed). */
 class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch: (Int) -> Unit = {}) {
-    private val proxies = listOfNotNull(ProxySpec(a.type, a.host, a.port, a.user, a.pass),
+    private val proxies = listOfNotNull(ProxySpec(a.type, a.host, a.port, a.user, a.pass, a.path),
         parseProxy(a.backup)?.takeIf { it.type != "none" && !a.strict })
     private val failover = Failover(proxies.size, onSwitch)
     val onBackup: Boolean get() = failover.active == 1
@@ -71,6 +71,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
     }
 
     private fun dial(p: ProxySpec, host: String, port: Int): Socket {
+        if (p.type == "ws" || p.type == "wss") return WsTunnel.connect(p, host, port)
         val s = Socket()
         try {
             s.connect(InetSocketAddress(p.host, p.port), 8000)
