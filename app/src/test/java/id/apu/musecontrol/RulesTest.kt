@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RulesTest {
+    @Test fun versionCompare() {
+        assertTrue(compareVersions("0.6.4-beta", "0.6.3-beta") > 0)
+        assertTrue(compareVersions("v1.0.0", "0.9.9") > 0)
+        assertEquals(0, compareVersions("0.6.4", "v0.6.4-beta"))
+        assertTrue(compareVersions("0.6.3", "0.6.4") < 0)
+    }
+
     @Test fun vaultRoundTrip() {
         val sealed = Vault.seal("halo".toByteArray(), "rahasia-panjang".toCharArray())
         assertEquals("halo", String(Vault.open(sealed, "rahasia-panjang".toCharArray())))
@@ -84,5 +91,31 @@ class RulesTest {
         val p = parseProxy("wss://jp.example/ws?k=abc\n def")!!
         assertEquals("abcdef", p.pass)
         assertEquals("/ws", p.path)
+    }
+
+    @Test fun proxyPasteKotorUtuh() {
+        val tok = "a".repeat(64)
+        // Prompt terminal, kutip, wrap, tanda baca nempel, skema kapital.
+        for (raw in listOf(
+            "$ cat ~/proxy-wss.txt\nWSS://JP.Example/ws?k=$tok\n$",
+            "\"wss://jp.example/ws?k=${tok.take(32)}\n${tok.drop(32)}.\"",
+            "(wss://jp.example/ws?k=$tok)",
+            "wss://jp.example/ws?k=$tok&x=1")) {
+            val p = parseProxy(raw)!!
+            assertEquals(raw, tok, p.pass)
+            assertEquals("jp.example", p.host); assertEquals("/ws", p.path); assertEquals(443, p.port)
+        }
+        assertEquals("a+b", parseProxy("wss://jp.example/ws?k=a%2Bb")!!.pass)
+        assertEquals("a%2Bb", percentEncode("a+b"))
+        // Summary aman: panjang saja.
+        val sum = proxySummary(parseProxy("wss://jp.example/ws?k=$tok")!!)
+        assertEquals("wss jp.example:443/ws tokenLen=64", sum)
+        assertFalse(sum.contains(tok))
+        assertEquals(sum, redact("mengecek proxy $sum").removePrefix("mengecek proxy "))
+        assertEquals("token=***", redact("token=$tok"))
+        // Backup disimpan kanonis, parse ulang token utuh.
+        val a = Account("id", "x", "wss", "jp.example", 443, "", tok)
+        val b = editBackup(a, " wss://jp.example/ws?k=$tok. ")!!
+        assertEquals(tok, parseProxy(b.backup)!!.pass)
     }
 }
