@@ -164,7 +164,7 @@ class RulesTest {
         assertFalse(tapAllowed(1000, 1500)); assertTrue(tapAllowed(1000, 2000))
         val ui = UiListState("muse", "Utama", "Hidup", true)
         assertEquals(ui, UiListState.decode(ui.encode()))
-        assertEquals(UiListState(), UiListState.decode("x\tNgawur\tNgawur\t9").copy(query = "x"))
+        assertEquals(UiListState(query = "x"), UiListState.decode("x\tNgawur\tNgawur\t9"))
     }
 
     @Test fun logRedactionFixtureRahasia() {
