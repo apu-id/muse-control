@@ -39,6 +39,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -319,7 +322,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.weight(1f)) {
                     Text("Muse Control", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${list.size} akun · ${list.count { statuses[it.id] == "Hidup" }} hidup · v$currentVer",
+                    Text("${list.size} akun · ${list.count { statuses[it.id] == "Hidup" }} online · v$currentVer",
                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -343,7 +346,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (list.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ bulkConfirm = true }, Modifier.weight(1f), enabled = !bulkRunning) {
-                            Text(if (bulkRunning) "Cek video bulk jalan…" else "Cek video bulk (maks 3 akun hidup)")
+                            Text(if (bulkRunning) "Cek video bulk jalan…" else "Cek video bulk (maks 3 akun online)")
                         }
                         if (bulkRunning) TextButton({ bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Antrian cek video dibatalkan" }) { Text("Batal antrian") }
                     }
@@ -559,7 +562,7 @@ class MainActivity : ComponentActivity() {
                             if (st == "Belum dicek")
                                 statuses[it.id] !in listOf("Hidup", "Mati", "Captcha")
                             else statuses[it.id] == st }
-                        Chip("S·$st $n", statusFilter == st) {
+                        Chip("S·${statusLabel(st)} $n", statusFilter == st) {
                             view.tick(); statusFilter = if (statusFilter == st) null else st
                         }
                     }
@@ -578,7 +581,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Tidak ada akun yang cocok")
                     Text("Filter aktif: grup $filter" +
-                        (statusFilter?.let { " · status $it" } ?: "") +
+                        (statusFilter?.let { " · status ${statusLabel(it)}" } ?: "") +
                         (query.trim().takeIf { it.isNotEmpty() }?.let { " · cari \"$it\"" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -618,7 +621,7 @@ class MainActivity : ComponentActivity() {
                 }
                 key(a.id) { Card(Modifier.fillMaxWidth().heightIn(min = 88.dp).fadeSlide(index + 2)
                     .semantics { contentDescription = "Akun ${a.label}, status " +
-                        "${status?.get(3) ?: "belum dicek"}" +
+                        statusLabel(status?.get(3)) +
                         (status?.get(0)?.let { " jam $it" } ?: "") +
                         ", exit ${exit?.get(3) ?: "belum dicek"}, $quotaFull" +
                         (unlockLast?.let { ", " + unlockLabel(it[3]) + " " + it[0] } ?: "") },
@@ -643,16 +646,21 @@ class MainActivity : ComponentActivity() {
                                 remember(a.id, tick) { Avatars.videoFile(this@MainActivity, a.id) },
                                 animate = cardVisible, size = 44.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(listOfNotNull(a.label,
-                                    if (a.pinned) "📌" else null,
-                                    if (a.id == activeId) "· dipakai" else null
-                                ).joinToString(" ") + " · " +
-                                    (status?.get(3) ?: "Belum dicek") +
-                                    (status?.get(0)?.takeLast(5)?.let { " $it" } ?: ""),
+                                // Status teks saja: Online/Offline/Captcha
+                                // + jam, warna di teks status, tanpa dot.
+                                Text(buildAnnotatedString {
+                                    append(listOfNotNull(a.label,
+                                        if (a.pinned) "📌" else null,
+                                        if (a.id == activeId) "· dipakai" else null
+                                    ).joinToString(" ") + " · ")
+                                    withStyle(SpanStyle(color = statusColor(status?.get(3)))) {
+                                        append(statusLabel(status?.get(3)) +
+                                            (status?.get(0)?.takeLast(5)?.let { " · $it" } ?: ""))
+                                    }
+                                },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = statusColor(status?.get(3)))
+                                    overflow = TextOverflow.Ellipsis)
                                 Text((if (a.type == "none") "Tanpa proxy"
                                         else "Exit " + (exit?.get(3) ?: "belum dicek")) +
                                     " · " + quotaLine +
@@ -761,7 +769,7 @@ class MainActivity : ComponentActivity() {
             val targets = list.filter { statuses[it.id] == "Hidup" }.take(UnlockQueue.MAX)
             AlertDialog(onDismissRequest = { bulkConfirm = false },
                 title = { Text("Cek video bulk ${targets.size} akun?") },
-                text = { Text(if (targets.isEmpty()) "Tidak ada akun berstatus Hidup. Buka akunnya dulu sampai status Hidup."
+                text = { Text(if (targets.isEmpty()) "Tidak ada akun berstatus Online. Buka akunnya dulu sampai status Online."
                     else "Serial satu-satu, maks 3: " + targets.joinToString(", ") { it.label } + ". Tiap akun flow adaptif sendiri, gagal berhenti di akun itu, lanjut antrian berikutnya.") },
                 confirmButton = { TextButton({
                     bulkConfirm = false

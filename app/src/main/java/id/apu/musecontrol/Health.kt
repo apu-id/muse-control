@@ -16,7 +16,7 @@ data class HealthSummary(
 ) {
     /** Ringkasan header maks 2 baris: status, lalu kuota/cek terakhir. */
     fun compactLine(): String = listOfNotNull(
-        "Hidup $alive · Mati $dead · Captcha $captcha" +
+        "Online $alive · Offline $dead · Captcha $captcha" +
             if (unchecked > 0) " · Belum dicek $unchecked" else "",
         listOfNotNull(
             lowestQuotaLeft?.let { "Kuota terendah sisa $it%" +
@@ -26,7 +26,7 @@ data class HealthSummary(
     ).joinToString("\n")
 
     fun line(): String = listOfNotNull(
-        "Hidup $alive · Mati $dead · Captcha $captcha" +
+        "Online $alive · Offline $dead · Captcha $captcha" +
             if (unchecked > 0) " · Belum dicek $unchecked" else "",
         lowestQuotaLeft?.let { "Kuota terendah sisa $it%" +
             (lowestQuotaLabel?.let { l -> " ($l)" } ?: "") },

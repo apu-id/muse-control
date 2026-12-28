@@ -149,9 +149,11 @@ fun accountInitials(label: String): String {
     return if (digit != null && clean.any { it.isLetter() }) "$letter$digit" else letter
 }
 
+/** Avatar tanpa dot status: status tampil sebagai teks Online/Offline
+ *  di kartu (warna teks saja), bukan titik di avatar. */
 @Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null, animate: Boolean = true, size: androidx.compose.ui.unit.Dp = 56.dp) {
     val accent = accountAccent(accountId)
-    Box(Modifier.size(size).semantics { contentDescription = "Avatar $label, status ${status ?: "belum dicek"}" }, contentAlignment = Alignment.BottomEnd) {
+    Box(Modifier.size(size).semantics { contentDescription = "Avatar $label, status ${statusLabel(status)}" }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(size).clip(CircleShape)
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
@@ -201,14 +203,6 @@ fun accountInitials(label: String): String {
                     }
                 }
             }
-        }
-        // Status tidak warna saja: simbol beda per status.
-        Box(Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
-            .padding(2.dp).clip(CircleShape).background(statusColor(status)),
-            contentAlignment = Alignment.Center) {
-            Text(when (status) { "Hidup" -> "●"; "Mati" -> "×"; "Captcha" -> "!"; else -> "?" },
-                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                color = Color(0xFF14121A))
         }
     }
 }

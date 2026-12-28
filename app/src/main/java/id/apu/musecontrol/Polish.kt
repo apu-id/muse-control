@@ -8,13 +8,14 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
@@ -49,26 +50,17 @@ object Recent {
     }
 }
 
-/** Status as a soft pill; the dot pulses only for states that need attention. */
+/** Status pill teks saja (Online/Offline/Captcha + jam), tanpa dot/simbol.
+ *  Warna hanya di teks/border pill, label teks tetap kebaca tanpa warna. */
 @Composable fun StatusLine(status: String?, text: String) {
     val color by animateColorAsState(statusColor(status), label = "status")
-    val ctx = LocalContext.current
-    val reduceMotion = remember {
-        Settings.Global.getFloat(ctx.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
-    val pulse = if (!reduceMotion && (status == "Captcha" || status == "Mati")) {
-        rememberInfiniteTransition(label = "pulse").animateFloat(1f, 0.25f,
-            infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "alpha")
-    } else null
     Row(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.12f))
         .border(1.dp, color.copy(alpha = 0.25f), RoundedCornerShape(50))
-        .padding(horizontal = 9.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(when (status) { "Hidup" -> "●"; "Mati" -> "×"; "Captcha" -> "!"; else -> "?" },
-            color = color, style = MaterialTheme.typography.labelMedium,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-            modifier = Modifier.graphicsLayer { alpha = pulse?.value ?: 1f })
-        Text(text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        .padding(horizontal = 9.dp, vertical = 4.dp)
+        .semantics { contentDescription = "Status " + statusLabel(status) + ", " + text },
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = color, style = MaterialTheme.typography.labelMedium,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            maxLines = 1, softWrap = false)
     }
 }
