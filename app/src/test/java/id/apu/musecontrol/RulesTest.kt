@@ -243,7 +243,6 @@ class RulesTest {
         assertEquals("making_something", avatarStateOf("making something"))
         assertEquals("milestone_level_up", avatarStateOf("milestone-level-up"))
         assertEquals(null, avatarStateOf("avatar-talk-thinking-listening"))
-        assertEquals("biasa", avatarCandidateKind("profile-photo"))
         // Label kartu: idle tanpa label, 6 state lain ringkas.
         assertEquals(null, avatarStateLabel("idle"))
         assertEquals("waking", avatarStateLabel("waking"))
@@ -409,5 +408,575 @@ class RulesTest {
         val r = redact("gagal 10.0.0.5:443 user@mail.com token=rahasia123456 Cookie: session=abc")
         assertFalse(r.contains("10.0.0.5")); assertFalse(r.contains("user@mail.com"))
         assertFalse(r.contains("rahasia")); assertFalse(r.contains("session=abc"))
+    }
+
+    @Test fun cacheWebViewLruDanTanpaRefresh() {
+        // LRU maks 2: buka akun ketiga usir paling lama, sekarang aman.
+        // Slider langkah 1 default 3, max dinamis jumlah akun (min 6).
+        assertEquals(6, slotCacheSliderMax(0))
+        assertEquals(6, slotCacheSliderMax(6))
+        assertEquals(9, slotCacheSliderMax(9))
+        assertEquals(3, slotCacheMax(null))
+        assertEquals(1, slotCacheMax("1"))
+        assertEquals(2, slotCacheMax("2")) // nilai lama tetap valid
+        assertEquals(6, slotCacheMax("6"))
+        assertEquals(6, slotCacheMax("9")) // clamp ke max 6 akun
+        assertEquals(9, slotCacheMax("9", 9))
+        assertEquals(9, slotCacheMax("99", 9)) // clamp ke max baru
+        assertEquals(1, slotCacheMax("0", 9))
+        assertEquals(3, slotCacheMax("abc", 9))
+        assertEquals("1 Hidup · 5 Ditangguhkan · paling ringan", slotCacheLabel(1, 6))
+        assertEquals("3 Hidup · 6 Ditangguhkan", slotCacheLabel(3, 9))
+        assertEquals("9 Hidup · 0 Ditangguhkan · semua", slotCacheLabel(9, 9))
+        assertTrue(slotCacheDesc(1, 9).contains("Paling ringan"))
+        assertTrue(slotCacheDesc(3, 9).contains("default"))
+        assertTrue(slotCacheDesc(9, 9).contains("OOM"))
+        assertTrue(slotCacheDesc(30, 30).contains("efektif maks 24"))
+        // Cap RAM + konfirmasi turun + label jujur.
+        assertEquals(1, slotCacheRamCap(2.0)); assertEquals(3, slotCacheRamCap(6.0))
+        assertEquals(4, slotCacheEffectiveMax(9, 8.0))
+        assertEquals(4, slotCacheMax("9", 9, 8.0))
+        assertTrue(slotCacheDesc(3, 9).contains("belum terukur"))
+        assertTrue(slotCacheNeedsConfirm(3, 1, 3))
+        assertEquals(listOf("a"),
+            slotEvictIds(listOf("a", "b", "c"), "c", max = 2))
+        assertEquals(emptyList<String>(),
+            slotEvictIds(listOf("a", "b", "c"), "c", max = 6))
+        // Trim memori rendah: sisa paling baru saja.
+        assertEquals(listOf("a", "b"),
+            slotEvictIds(listOf("a", "b", "c"), "c", max = 1))
+        assertEquals(emptyList<String>(),
+            slotEvictIds(listOf("a", "b"), "b"))
+        // Cek video jalan dilindungi walau paling lama.
+        assertEquals(listOf("b"),
+            slotEvictIds(listOf("a", "b", "c"), "c", setOf("a")))
+        // Cache-hit hanya WebView hidup di Muse; selain itu cold.
+        assertEquals("cache-hit", slotOpenKind(true, true, "https://muse.ai/chat"))
+        assertEquals("cold", slotOpenKind(true, false, "https://muse.ai/"))
+        assertEquals("cold", slotOpenKind(false, true, "https://muse.ai/"))
+        assertEquals("cold", slotOpenKind(true, true, "https://example.com/"))
+        // Reload hanya manual/sesi kedaluwarsa/proxy berubah.
+        assertFalse(reloadAllowed(false, false, false))
+        assertTrue(reloadAllowed(true, false, false))
+        assertTrue(reloadAllowed(false, true, false))
+        assertTrue(reloadAllowed(false, false, true))
+        // Probe tunda 8 dtk sesudah halaman siap, force lewat.
+        assertEquals(8_000L, probeDelayMs(1_000L, 1_000L, false))
+        assertEquals(0L, probeDelayMs(1_000L, 9_000L, false))
+        assertEquals(0L, probeDelayMs(1_000L, 1_000L, true))
+        // Profil WebView: cache default + mixed never selalu; proxy =
+        // WebRTC mati, tanpa proxy = safe browsing.
+        assertTrue(webViewPerfProfile(true).containsAll(listOf(
+            "cache-load-default", "mixed-content-never", "webrtc-off")))
+        assertTrue(webViewPerfProfile(false).contains("safe-browsing"))
+        assertFalse(webViewPerfProfile(true).contains("safe-browsing"))
+    }
+    @org.junit.Test fun loop2PssA11yRouting() {
+        // Cap PSS dinamis + margin GPU/native 25%:
+        // avail 2GB, 350MB/slot -> per 438 -> (2048-512)/438=3.
+        assertEquals(3, slotCachePssCap(2048, 350))
+        assertEquals(1, slotCachePssCap(600, 350))
+        assertEquals(3, slotCachePssCap(2048, 0))
+        assertTrue(slotCacheEffectiveMaxPss(9, 16.0, 2048, 350) <= 3)
+        // Tangguhkan LRU deterministik, akun dibuka aman.
+        assertEquals(listOf("a", "b"),
+            slotSuspendOrder(listOf("a", "b", "c", "d"), "c", emptySet(), 2))
+        assertEquals(listOf("b"),
+            slotSuspendOrder(listOf("a", "b", "c"), "c", setOf("a"), 2))
+        // Umur data + basi.
+        assertEquals("baru saja", dataAgeLabel(1_000))
+        assertEquals("12m lalu", dataAgeLabel(12 * 60_000L))
+        assertTrue(dataStale(31 * 60_000L)); assertFalse(dataStale(60_000))
+        // Baterai kualitatif + total cache.
+        assertEquals("baterai ringan", batteryQualitative(1))
+        assertTrue(totalCacheLabel(3, 900).contains("PSS ±900 MB"))
+        assertTrue(totalCacheLabel(3, 0).contains("belum terukur"))
+        // Routing terikat exit sendiri.
+        assertTrue(routingFailIsolated(
+            routingKey("a", "wss", "h1", 443), routingKey("b", "wss", "h2", 443)))
+        assertFalse(routingFailIsolated(
+            routingKey("a", "wss", "h1", 443), routingKey("a", "wss", "h1", 443)))
+        // Reset kuota zona waktu + banner gantikan filter + chip tetap.
+        assertTrue(quotaResetDue("2026-01-01", java.time.LocalDate.of(2026, 1, 2)))
+        assertFalse(quotaResetDue("2026-01-03", java.time.LocalDate.of(2026, 1, 2)))
+        assertTrue(quotaResetLabel("2026-01-03", "Asia/Jakarta")
+            .contains("Asia/Jakarta"))
+        assertTrue(bannerReplacesFilter(true))
+        assertFalse(bannerReplacesFilter(false))
+        assertEquals("✓", chipCheckSlot(true)); assertEquals(" ", chipCheckSlot(false))
+    }
+    @org.junit.Test fun loop3PssDiskUndoA11y() {
+        // PSS diukur jarang, hit rate, disk cap per profil.
+        assertTrue(pssMeasureDue(0, 1000)); assertFalse(pssMeasureDue(1000, 30_000))
+        assertTrue(pssMeasureDue(1000, 61_000))
+        assertEquals("cache-hit 75% (3/4)", evictionHitRateLabel(3, 1))
+        assertTrue(evictionHitRateLabel(0, 0).contains("belum"))
+        assertEquals(0L, diskCacheTrimBytes(10L * 1048576))
+        assertEquals(36L * 1048576, diskCacheTrimBytes(100L * 1048576))
+        // Background dial ditahan, resume eksplisit, suspended mati.
+        assertFalse(backgroundDialAllowed(false, false, false))
+        assertTrue(backgroundDialAllowed(false, true, false))
+        assertTrue(backgroundDialAllowed(true, false, false))
+        assertFalse(backgroundDialAllowed(true, true, true))
+        // Korban berikutnya: LRU, pin/dibuka aman.
+        assertEquals("a", nextSuspendVictim(listOf("a", "b", "c"), "c", emptySet(), 3))
+        assertEquals("b", nextSuspendVictim(listOf("a", "b", "c"), "c", setOf("a"), 3))
+        assertEquals(null, nextSuspendVictim(listOf("a", "b"), "b", emptySet(), 3))
+        // Undo jujur cap saja + jendela 10 dtk.
+        assertEquals(10_000L, UNDO_WINDOW_MS)
+        assertTrue(undoHonestLabel(3).contains("cap ke 3"))
+        assertTrue(undoHonestLabel(3).contains("tidak hidup lagi otomatis"))
+        assertTrue(cacheExplainOneLine().contains("cuma akun aktif"))
+        assertFalse(cacheExplainOneLine().contains("WebView"))
+        assertEquals("3 akun Hidup", sliderValueLabel(3))
+        // State data kartu tenang + kosong filter + simbol grayscale.
+        assertTrue(cardDataStateLabel(null, "Hidup", false, false).contains("exit"))
+        assertTrue(cardDataStateLabel("JP", "Mati", true, false).contains("terakhir"))
+        assertTrue(cardDataStateLabel("JP", "Hidup", false, false).contains("kuota"))
+        assertTrue(cardDataStateLabel("JP", "Hidup", true, true).contains("error"))
+        assertTrue(emptyFilterLabel("muse", "Farm", "Mati").contains("Farm"))
+        assertEquals("Tidak ada akun yang cocok", emptyFilterLabel("", "Semua", null))
+        assertEquals("✓", statusSymbol("Hidup")); assertEquals("✕", statusSymbol("Mati"))
+        assertEquals("!", statusSymbol("Captcha")); assertEquals("?", statusSymbol(null))
+        // Switch/kuota TalkBack, polling anti spam, notif berlabel.
+        assertTrue(autoApproveSwitchLabel(true, "global").contains("menyala"))
+        assertTrue(autoApproveSwitchLabel(false, "muse0").contains("mati"))
+        assertEquals("kuota sisa 81 persen", quotaTalkBackLabel(81))
+        assertFalse(announceAllowed(false, 0, 100_000))
+        assertFalse(announceAllowed(true, 90_000, 100_000))
+        assertTrue(announceAllowed(true, 0, 100_000))
+        assertEquals("[muse0]", backgroundNoticeLabel("muse0", false))
+        assertEquals(null, backgroundNoticeLabel("muse0", true))
+        assertTrue(checkpointHelpText("muse0").contains("‹ Akun"))
+    }
+
+    @org.junit.Test fun loop4PinDiskStaggerTimeout() {
+        // Cap keras menang, sematan anti LRU di dalam cap.
+        assertTrue(pinAllowed(1, 3, false)); assertFalse(pinAllowed(3, 3, false))
+        assertTrue(pinAllowed(3, 3, true))
+        assertTrue(pinCapLabel(2, 3).contains("Sematan 2/3"))
+        assertTrue(pinCapLabel(3, 3).contains("penuh"))
+        assertTrue(pinCapLabel(4, 3).contains("melebihi cap"))
+        // Pin berlebih: pin paling lama korban, total tidak langgar cap.
+        assertEquals(listOf("a"),
+            slotSuspendOrder(listOf("a", "b", "c"), "c", setOf("a", "b"), 2))
+        assertEquals(listOf("a"),
+            slotEvictIds(listOf("a", "b", "c"), "c", setOf("a", "b"), 2))
+        assertEquals("Hidup", cacheStateLabel(true))
+        assertEquals("Ditangguhkan", cacheStateLabel(false))
+        assertTrue(cacheSummaryLabel(2, 6, 1, 3).contains("4 Ditangguhkan"))
+        // Disk cache murni saja, storage sesi ditolak.
+        assertTrue(diskCachePathSafe("/data/app_webview_acc_x/Default/Cache/a"))
+        assertTrue(diskCachePathSafe("/data/x/Code Cache/js/a"))
+        assertTrue(diskCachePathSafe("/data/x/GPUCache/a"))
+        assertFalse(diskCachePathSafe("/data/x/Default/Local Storage/leveldb/a"))
+        assertFalse(diskCachePathSafe("/data/x/Default/IndexedDB/a"))
+        assertFalse(diskCachePathSafe("/data/x/Default/Service Worker/CacheStorage/a"))
+        assertFalse(diskCachePathSafe("/data/x/Default/Cookies"))
+        assertFalse(diskCachePathSafe("/data/x/Default/Session Storage/a"))
+        // Stagger cold beruntun, skeleton timeout, panas kualitatif.
+        assertEquals(300L, staggerDelayMs(5_000, 3))
+        assertEquals(300L + 700L, staggerDelayMs(100, 2))
+        assertTrue(skeletonTimedOut(1_000, 31_000, false))
+        assertFalse(skeletonTimedOut(1_000, 31_000, true))
+        assertFalse(skeletonTimedOut(1_000, 20_000, false))
+        assertEquals("panas normal", thermalLabel(0))
+        assertEquals("panas berat", thermalLabel(3))
+        assertTrue(thermalLabel(99).contains("tidak terbaca"))
+        assertTrue(persistentStatusLabel("berhasil").contains("Status terakhir"))
+        assertEquals("", persistentStatusLabel(""))
+    }
+
+    @org.junit.Test fun loop5TapPrefetchFadeIdentityTtl() {
+        // Tap user batalkan stagger, bulk tetap stagger.
+        assertEquals(0L, staggerDelayForTap(true, 100, 5))
+        assertEquals(300L + 700L, staggerDelayForTap(false, 100, 2))
+        // Prefetch mati metered/hemat baterai/background, eksplisit lewat.
+        assertTrue(prefetchAllowed(true, false, false, false))
+        assertFalse(prefetchAllowed(true, true, false, false))
+        assertFalse(prefetchAllowed(true, false, true, false))
+        assertFalse(prefetchAllowed(false, false, false, false))
+        assertTrue(prefetchAllowed(false, true, true, true))
+        // Decode avatar terbatas.
+        assertEquals(1, avatarSampleSize(256, 256))
+        assertEquals(4, avatarSampleSize(2048, 2048))
+        assertTrue(avatarDecodeAllowed(512, 512))
+        assertFalse(avatarDecodeAllowed(9000, 100))
+        assertFalse(avatarDecodeAllowed(8, 8))
+        // Hemat baterai turunkan cap, pilihan user utuh di label.
+        assertEquals(2, powerSaveEffectiveCap(6, true))
+        assertEquals(1, powerSaveEffectiveCap(1, true))
+        assertEquals(6, powerSaveEffectiveCap(6, false))
+        assertTrue(powerSaveCapLabel(6, true).contains("pilihanmu 6"))
+        assertEquals("", powerSaveCapLabel(6, false))
+        // Fade 180ms, hantu tidak bisa dipencet, kurangi gerak seketika.
+        assertEquals(180, cardFadeMs(false)); assertEquals(0, cardFadeMs(true))
+        assertFalse(ghostCardClickable(0.5f)); assertTrue(ghostCardClickable(1f))
+        // Scroll jangkar akun, ganti filter sengaja tidak pulihkan.
+        assertEquals("b", scrollRestoreAnchor(false, "b", listOf("a", "b")))
+        assertEquals(null, scrollRestoreAnchor(true, "b", listOf("a", "b")))
+        assertEquals(null, scrollRestoreAnchor(false, "x", listOf("a", "b")))
+        // Fokus ikut pindah + umumkan jumlah.
+        assertEquals("a", focusAfterFilter("x", listOf("a", "b")))
+        assertEquals("b", focusAfterFilter("b", listOf("a", "b")))
+        assertEquals(null, focusAfterFilter("x", emptyList()))
+        assertEquals("3 akun ditampilkan", filterResultLabel(3))
+        // Batal pindah sebut tujuan sebelumnya.
+        assertTrue(cancelMoveLabel("muse1").contains("kembali ke muse1"))
+        assertTrue(cancelMoveLabel(null).contains("daftar akun"))
+        // Timeout dibedakan + retry dibatasi.
+        assertEquals("jaringan-mati", loadingTimeoutCause(false, true, "Hidup", true))
+        assertEquals("sesi-kedaluwarsa", loadingTimeoutCause(true, true, "Mati", true))
+        assertEquals("checkpoint", loadingTimeoutCause(true, true, "Captcha", true))
+        assertEquals("exit-gagal", loadingTimeoutCause(true, false, null, true))
+        assertEquals("halaman-lama", loadingTimeoutCause(true, true, "Hidup", true))
+        assertTrue(loadingTimeoutText("muse0", "exit-gagal", "muse1")
+            .contains("IP asli"))
+        assertTrue(loadingTimeoutText("muse0", "sesi-kedaluwarsa", null)
+            .contains("login ulang"))
+        assertTrue(loadingRetryAllowed(0)); assertTrue(loadingRetryAllowed(1))
+        assertFalse(loadingRetryAllowed(2))
+        // Sematan melebihi cap jalan keluar.
+        assertEquals("tidak-perlu", pinOverflowAction(2, 3, 6))
+        assertEquals("naikkan-cap", pinOverflowAction(4, 3, 6))
+        assertEquals("lepas-terlama", pinOverflowAction(4, 6, 6))
+        // Status menetap satu baris, kartu maks 112dp font <=1,3.
+        assertEquals(112, cardMaxHeightDp(1f))
+        assertEquals(112, cardMaxHeightDp(1.3f))
+        assertEquals(Int.MAX_VALUE, cardMaxHeightDp(2f))
+        assertFalse(persistentStatusOneLine("a\n  b").contains("\n"))
+        // TalkBack cuma perubahan diminta, polling diam.
+        assertTrue(talkBackAnnounce(true, true, 0, 100_000))
+        assertFalse(talkBackAnnounce(false, true, 0, 100_000))
+        assertFalse(talkBackAnnounce(true, false, 0, 100_000))
+        // Identitas slot kunci akun, beda akun ditolak.
+        assertEquals("cache-hit", slotIdentityDecision("aaaa1111", "aaaa1111", true))
+        assertEquals("cold", slotIdentityDecision("aaaa1111", "aaaa1111", false))
+        assertEquals("tolak-beda-akun", slotIdentityDecision("aaaa1111", "bbbb2222", true))
+        assertEquals("tolak-kosong", slotIdentityDecision("aaaa1111", "", true))
+        assertTrue(safeAccountKey("abc123_-XYZ"))
+        assertFalse(safeAccountKey("../etc/passwd"))
+        assertFalse(safeAccountKey("a b"))
+        // Login/logout/impor cookie/hapus invalidasi cache identitas.
+        assertTrue(identityChangeInvalidates("logout"))
+        assertTrue(identityChangeInvalidates("login-ulang"))
+        assertTrue(identityChangeInvalidates("impor-cookie"))
+        assertFalse(identityChangeInvalidates("proxy-berubah"))
+        // TTL basi + label umur.
+        assertFalse(cacheExpired("quota", 1_000, 1_000 + 3_600_000))
+        assertTrue(cacheExpired("quota", 1_000, 1_000 + QUOTA_TTL_MS + 1))
+        assertTrue(cacheExpired("avatar", 0, 1_000))
+        assertTrue(cacheAgeLabel("quota", 1_000, 1_000 + QUOTA_TTL_MS + 60_000)
+            .contains("lewat TTL"))
+        assertEquals("umur tidak diketahui", cacheAgeLabel("quota", 0, 1_000))
+        // Migrasi format lama.
+        assertEquals("akun-polos-lama", legacyFormatKind("[{\"id\":\"x\"}]"))
+        assertEquals("json-lama", legacyFormatKind("{\"accounts\":[]}"))
+        assertEquals("sealed", legacyFormatKind("aGVsbG8="))
+        assertEquals("kosong", legacyFormatKind(null))
+        assertEquals(0L, quotaLegacyCheckedAt("rusak"))
+        assertEquals(123L, quotaLegacyCheckedAt("123"))
+    }
+
+    @org.junit.Test fun loop6HysteresisAnchorGenerationIdentity() {
+        // Hemat baterai hysteresis: turun seketika, naik sesudah stabil.
+        assertEquals(2, powerSaveCapHysteresis(6, true, false, 0))
+        assertEquals(2, powerSaveCapHysteresis(6, false, true, 10_000))
+        assertEquals(2, powerSaveCapHysteresis(6, false, true, 61_000))
+        assertEquals(6, powerSaveCapHysteresis(6, false, true, 181_000))
+        assertEquals(6, powerSaveCapHysteresis(6, false, false, 0))
+        // Prefetch/decode antre batal identitas/exit berganti.
+        assertTrue(prefetchCancelEvent("logout"))
+        assertTrue(prefetchCancelEvent("hapus-akun"))
+        assertTrue(prefetchCancelEvent("ganti-exit"))
+        assertFalse(prefetchCancelEvent("proxy-dicek"))
+        // Prioritas tap + aging antre lama tidak kelaparan.
+        assertEquals(0, openPriority(true, 0))
+        assertEquals(1, openPriority(false, 6_000))
+        assertEquals(2, openPriority(false, 100))
+        assertTrue(tapCancelsQueued(100)); assertFalse(tapCancelsQueued(6_000))
+        // Budget decode avatar.
+        assertEquals(256 * 256 * 4, bitmapBytes(256, 256))
+        assertTrue(avatarCacheFits(0, bitmapBytes(256, 256)))
+        assertFalse(avatarCacheFits(AVATAR_DECODE_BUDGET_BYTES, 4))
+        // Tema/font tidak reload WebView.
+        assertFalse(configChangeReloadsWebView("uiMode"))
+        assertFalse(configChangeReloadsWebView("fontScale"))
+        assertTrue(configChangeReloadsWebView("locale"))
+        // Jangkar terhapus/filter cadangan terdekat + banner tetap.
+        assertEquals("c", scrollAnchorFallback("b",
+            listOf("a", "b", "c"), listOf("a", "c")))
+        assertEquals("a", scrollAnchorFallback("c",
+            listOf("a", "b", "c"), listOf("a")))
+        assertEquals("b", bannerScrollAnchor("b",
+            listOf("a", "b"), listOf("a", "b")))
+        assertEquals(null, scrollAnchorFallback("b",
+            listOf("a", "b"), emptyList()))
+        // TalkBack filter beruntun hasil terakhir saja.
+        assertFalse(filterAnnounceDue(1_000, 1_300))
+        assertTrue(filterAnnounceDue(1_000, 1_700))
+        // Timeout belum pasti bukan vonis, tawarkan login ulang.
+        assertEquals("belum-pasti",
+            loadingTimeoutCause(true, true, null, true))
+        assertEquals("belum-pasti",
+            loadingTimeoutCause(true, true, "Belum dicek", false))
+        assertTrue(loadingTimeoutText("muse0", "belum-pasti", "muse1")
+            .contains("belum pasti"))
+        assertTrue(loadingTimeoutText("muse0", "belum-pasti", null)
+            .contains("login ulang"))
+        // Lepas sematan urungkan + label batal nama utuh 2 baris.
+        assertTrue(pinReleaseUndoLabel("muse0").contains("Urungkan"))
+        assertEquals(2, cancelLabelMaxLines(2f))
+        assertTrue(cancelMoveLabel("Akun Nama Sangat Panjang Sekali")
+            .contains("Akun Nama Sangat Panjang Sekali"))
+        // Balapan respons generasi lama ditolak.
+        assertTrue(responseGenerationAccepted(3, 3))
+        assertFalse(responseGenerationAccepted(3, 2))
+        assertFalse(responseGenerationAccepted(0, 0))
+        // TTL jitter deterministik terbatas + batas refresh.
+        val j = ttlJitterMs("quota", "akun-a")
+        assertEquals(j, ttlJitterMs("quota", "akun-a"))
+        assertTrue(j in 0..(QUOTA_TTL_MS / 10))
+        assertFalse(cacheExpiredJittered("quota", "akun-a", 1_000,
+            1_000 + QUOTA_TTL_MS - 1))
+        assertTrue(cacheExpiredJittered("quota", "akun-a", 1_000,
+            1_000 + QUOTA_TTL_MS + QUOTA_TTL_MS / 10 + 1))
+        assertTrue(ttlRefreshAllowed(1)); assertFalse(ttlRefreshAllowed(2))
+        // TTL monoton menang jam dinding loncat; reset tampil zona.
+        assertEquals(5_000L, ttlAgeMs(1_000, 999_999_999, 10_000, 15_000))
+        assertEquals(4_000L, ttlAgeMs(1_000, 5_000, 0, 0))
+        assertTrue(quotaResetLabel("2026-01-04", "Asia/Jakarta")
+            .contains("Asia/Jakarta"))
+        // Kunci identitas hash di log/ekspor log, bukan id mentah.
+        val key = identityKeyForLog("0123456789abcdef0123456789abcdef")
+        assertTrue(key.startsWith("akun-"))
+        assertFalse(key.contains("0123456789abcdef"))
+        assertEquals(key, identityKeyForLog(
+            "0123456789abcdef0123456789abcdef"))
+        assertEquals("-", identityKeyForLog(""))
+        assertEquals(key, logAccountDisplay(
+            "0123456789abcdef0123456789abcdef"))
+        assertEquals(key, logAccountDisplay(key))
+        // Filter log cocok hash baru + id lama.
+        val line = LogLine("t", "INFO", "slot", key, "halo")
+        assertTrue(logMatches(line, "Semua", "Semua",
+            "0123456789abcdef0123456789abcdef", "", true))
+        assertFalse(logMatches(line, "Semua", "Semua",
+            "ffffffffffffffffffffffffffffffff", "", true))
+    }
+
+    @org.junit.Test fun loop7AgingPssAvatarTalkBackTimeoutIdentity() {
+        // Aging lewat TTL dibuang, bukan jalan basi.
+        assertFalse(openTaskExpired(OPEN_TASK_TTL_MS))
+        assertTrue(openTaskExpired(OPEN_TASK_TTL_MS + 1))
+        assertEquals(1, openPriority(false, 6_000))
+        assertEquals(3, openPriority(false, OPEN_TASK_TTL_MS + 1))
+        assertTrue(tapCancelsQueued(OPEN_TASK_TTL_MS + 1))
+        assertFalse(tapCancelsQueued(6_000))
+        // PSS margin GPU/native tidak dikikis walau terukur.
+        assertEquals(slotCachePssCap(2048, 350, measured = false),
+            slotCachePssCap(2048, 350, measured = true))
+        assertTrue(pssCalibrationLabel(true, 900)
+            .contains("margin GPU/native 25% tetap"))
+        assertTrue(pssCalibrationLabel(false, 0).contains("estimasi"))
+        assertTrue(totalCacheLabel(3, 900, measured = true)
+            .contains("terkalibrasi"))
+        // Avatar animasi luar layar/background/kurangi animasi pause.
+        assertTrue(avatarAnimationAllowed(true, true, true, false))
+        assertFalse(avatarAnimationAllowed(true, false, true, false))
+        assertFalse(avatarAnimationAllowed(true, true, false, false))
+        assertFalse(avatarAnimationAllowed(true, true, true, true))
+        // Log metrik sampling.
+        assertFalse(metricSampleDue(1)); assertFalse(metricSampleDue(9))
+        assertTrue(metricSampleDue(10)); assertTrue(metricSampleDue(20))
+        // Hysteresis pulih beberapa menit.
+        assertEquals(180_000L, POWER_SAVE_HYSTERESIS_MS)
+        assertEquals(2, powerSaveCapHysteresis(6, false, true, 179_000))
+        assertEquals(6, powerSaveCapHysteresis(6, false, true, 180_000))
+        // TalkBack error penting langsung lewat debounce.
+        assertTrue(importantErrorMessage("Tes proxy gagal"))
+        assertTrue(importantErrorMessage("Exit diblokir"))
+        assertFalse(importantErrorMessage("3 akun ditampilkan"))
+        assertEquals(0L, announceDelayMs(true))
+        assertEquals(FILTER_ANNOUNCE_DEBOUNCE_MS, announceDelayMs(false))
+        // Timeout belum pasti satu utama satu sekunder.
+        assertEquals("coba-lagi", timeoutPrimaryAction("belum-pasti"))
+        assertEquals("login-ulang",
+            timeoutPrimaryAction("sesi-kedaluwarsa"))
+        // Hash identitas salt anti kamus, format lama tetap cocok.
+        val id = "0123456789abcdef0123456789abcdef"
+        val salted = identityKeyForLog(id, "salt-per-install-uji")
+        assertTrue(salted.startsWith("akun-"))
+        assertFalse(salted.contains(id))
+        assertTrue(salted != identityKeyForLog(id))
+        assertEquals(salted, identityKeyForLog(id, "salt-per-install-uji"))
+        assertTrue(salted != identityKeyForLog(id, "salt-lain"))
+        val line = LogLine("t", "INFO", "slot", salted, "halo")
+        assertTrue(logMatches(line, "Semua", "Semua", id, "", true,
+            "salt-per-install-uji"))
+        assertFalse(logMatches(line, "Semua", "Semua", id, "", true,
+            "salt-lain"))
+        // Kegagalan ter-cache TTL pendek.
+        assertTrue(failureCacheFresh(1_000, 1_000 + FAILURE_CACHE_TTL_MS))
+        assertFalse(failureCacheFresh(1_000,
+            1_001 + FAILURE_CACHE_TTL_MS))
+        assertFalse(failureCacheFresh(0, 1_000))
+        // Disk avatar batas + eviksi tertua, file penting aman.
+        assertEquals(0L, avatarDiskEvictBytes(AVATAR_DISK_BUDGET_BYTES))
+        assertTrue(avatarDiskEvictBytes(
+            AVATAR_DISK_BUDGET_BYTES + 5) == 5L)
+        assertTrue(avatarDiskFileEvictable(
+            "avatar_abc_idle.mp4", "avatar_xyz_working."))
+        assertFalse(avatarDiskFileEvictable(
+            "avatar_xyz_working.mp4", "avatar_xyz_working."))
+        assertFalse(avatarDiskFileEvictable(
+            "avatar_abc.gen", "avatar_xyz_working."))
+        assertFalse(avatarDiskFileEvictable(
+            "avatar_abc.state", "avatar_xyz_working."))
+    }
+
+    @org.junit.Test fun loop8AssertiveTtlPssAvatarBackupRetry() {
+        // Assertive cuma kritis/penghalang; rutin+timeout polite.
+        assertTrue(assertiveAnnounce("Sesi kedaluwarsa, login ulang"))
+        assertTrue(assertiveAnnounce("Akun muse0 dihapus"))
+        assertTrue(assertiveAnnounce("Proxy mati: halaman tidak dimuat"))
+        assertFalse(assertiveAnnounce("Tes proxy gagal"))
+        assertFalse(assertiveAnnounce("Memuat terlalu lama, coba lagi"))
+        assertFalse(assertiveAnnounce("3 akun ditampilkan"))
+        assertEquals("polite", announceModeLabel("Exit diblokir"))
+        // State kartu umumkan sekali per perubahan nyata.
+        assertTrue(cardStateAnnounceOnce("Online", "Offline", "Online"))
+        assertFalse(cardStateAnnounceOnce("Offline", "Offline", "Online"))
+        assertFalse(cardStateAnnounceOnce("Online", "Offline", "Offline"))
+        // TTL monotonik menang jam dinding loncat maju/mundur.
+        assertFalse(ttlExpiredMonotonic("quota", 1_000, 999_999_999,
+            10_000, 15_000))
+        assertTrue(ttlExpiredMonotonic("quota", 1_000, 2_000,
+            10_000, 10_000 + QUOTA_TTL_MS + 1))
+        assertTrue(ttlExpiredMonotonic("quota", 0, 2_000, 0, 0))
+        assertTrue(failureCacheFreshMonotonic(1_000, 999_999_999,
+            10_000, 15_000))
+        assertFalse(failureCacheFreshMonotonic(1_000, 2_000,
+            10_000, 10_000 + FAILURE_CACHE_TTL_MS + 1))
+        // Margin PSS tetap di semua jalur cap.
+        assertEquals(3, slotCachePssCap(2048, 350, measured = true))
+        assertEquals(3, slotCachePssCap(2048, 350, measured = false))
+        // Eviksi avatar jangan buang state tampil akun mana pun.
+        assertFalse(avatarDiskFileEvictableAny(
+            "avatar_abc_working.mp4",
+            listOf("avatar_abc_working.", "avatar_xyz_idle.")))
+        assertTrue(avatarDiskFileEvictableAny(
+            "avatar_abc_idle.mp4", listOf("avatar_abc_working.")))
+        assertFalse(avatarDiskFileEvictableAny(
+            "avatar_abc.gen", emptyList()))
+        // Cache sensitif kecualikan Android backup semua domain.
+        assertTrue(backupExcluded("file"))
+        assertTrue(backupExcluded("sharedpref"))
+        assertTrue(backupExcluded("database"))
+        assertFalse(backupExcluded("tidak-ada"))
+        // Retry gagal backoff naik berbatas.
+        assertEquals(2_000L, retryBackoffMs(0))
+        assertTrue(retryBackoffMs(1) > retryBackoffMs(0))
+        assertTrue(retryBackoffMs(2) > retryBackoffMs(1))
+        assertEquals(retryBackoffMs(2), retryBackoffMs(9))
+    }
+
+    @org.junit.Test fun loop9CoreColdAvatarAnnounceRetryCorrupt() {
+        // Inti tidak ikut dibuang penyederhanaan; mekanisme murni
+        // tak terpakai loop8 tetap tidak ada di daftar inti.
+        assertTrue(coreMechanismKept("cap-pss"))
+        assertTrue(coreMechanismKept("destroy-trim"))
+        assertTrue(coreMechanismKept("destroy-logout"))
+        assertTrue(coreMechanismKept("invalidate-exit"))
+        assertFalse(coreMechanismKept("avatarCandidateKind"))
+        assertEquals(4, CORE_MECHANISMS.size)
+        // Cold start konservatif naik bertahap, slider tidak ditimpa.
+        assertEquals(1, coldStartCap(6, 0, 0))
+        assertEquals(2, coldStartCap(6, 1, 0))
+        assertEquals(2, coldStartCap(6, 0, 30_000))
+        assertEquals(3, coldStartCap(6, 2, 0))
+        assertEquals(6, coldStartCap(6, 3, 0))
+        assertEquals(6, coldStartCap(6, 0, 120_000))
+        assertEquals(1, coldStartCap(1, 0, 0))
+        assertTrue(coldStartLabel(6, 1).contains("bertahap"))
+        assertEquals("", coldStartLabel(6, 6))
+        // Frame avatar masuk budget.
+        assertEquals(256L * 256 * 4 * 2, avatarFrameBytes(256, 256))
+        assertTrue(avatarFrameFits(0, 256, 256))
+        assertFalse(avatarFrameFits(0, 4096, 4096))
+        assertFalse(avatarFrameFits(
+            AVATAR_DECODE_BUDGET_BYTES.toLong(), 256, 256))
+        assertTrue(AVATAR_FRAME_RESERVE_MB > 0)
+        // Margin PSS + cadangan frame: cap tidak naik dari loop8.
+        assertEquals(3, slotCachePssCap(2048, 350, measured = true))
+        // Umumkan sekali per perubahan; pulih lalu gagal lagi umumkan.
+        assertTrue(timeoutAnnounceOnce(null, "exit-gagal", true))
+        assertFalse(timeoutAnnounceOnce("exit-gagal", "exit-gagal", false))
+        assertTrue(timeoutAnnounceOnce("exit-gagal", "exit-gagal", true))
+        assertTrue(timeoutAnnounceOnce("exit-gagal", "jaringan-mati", false))
+        assertFalse(timeoutAnnounceOnce("exit-gagal", "", true))
+        // Retry: hitung mundur, berhenti, batas, sebab tak sembuh.
+        assertTrue(retryAllowedForCause("exit-gagal", 0))
+        assertTrue(retryAllowedForCause("belum-pasti", 1))
+        assertFalse(retryAllowedForCause("sesi-kedaluwarsa", 0))
+        assertFalse(retryAllowedForCause("checkpoint", 0))
+        assertFalse(retryAllowedForCause("exit-gagal", LOADING_RETRY_MAX))
+        assertTrue(retryCountdownLabel(4_200, 1).contains("5 dtk"))
+        assertTrue(retryCountdownLabel(4_200, 1).contains("Berhenti/Batal"))
+        assertTrue(retryStopLabel("muse 1").contains("Berhenti retry"))
+        assertTrue(retryStopLabel("muse 1").contains("muse 1"))
+        assertFalse(retryLocksOtherAccounts())
+        // Cache korup kosong-jujur, entri rusak dilewati.
+        assertTrue(corruptCacheLabel("kuota").contains("kosong"))
+        assertTrue(corruptCacheLabel("kuota").contains("sesi tidak disentuh"))
+        assertEquals(2, corruptEntriesSkipped(5, 3))
+        assertEquals(0, corruptEntriesSkipped(3, 5))
+    }
+
+    @org.junit.Test fun loop10StableCapFrameCountdown() {
+        // Cap naik nunggu stabil terukur + margin PSS positif;
+        // cap turun seketika, slider/RAM inti tidak berubah.
+        assertEquals(6, stableCapAllowed(-1, 6, 0, -1))
+        assertEquals(3, stableCapAllowed(3, 6, CAP_STABLE_MS - 1, 500))
+        assertEquals(3, stableCapAllowed(3, 6, CAP_STABLE_MS, 0))
+        assertEquals(3, stableCapAllowed(3, 6, CAP_STABLE_MS, -10))
+        assertEquals(6, stableCapAllowed(3, 6, CAP_STABLE_MS, 500))
+        assertEquals(2, stableCapAllowed(6, 2, 0, -10))
+        assertTrue(pssMarginMb(4096, 3, 350) > 0)
+        assertTrue(pssMarginMb(1024, 6, 350) < 0)
+        assertEquals(-1L, pssMarginMb(0, 3, 350))
+        assertTrue(coreMechanismKept("cap-pss"))
+        // Frame evict paling lama tak terlihat dulu, tampil/
+        // foreground tidak pernah korban.
+        assertEquals(listOf("a", "c"),
+            frameEvictOrder(listOf("a", "b", "c", "d"),
+                setOf("b"), "d"))
+        assertFalse(frameEvictable("b", setOf("b"), null))
+        assertFalse(frameEvictable("d", emptySet(), "d"))
+        assertTrue(frameEvictable("a", setOf("b"), "d"))
+        // Countdown angka lebar tetap, cuma kalau terjadwal,
+        // sisa monotonik benar sesudah latar.
+        assertTrue(retryCountdownLabel(12_000, 1).contains("12 dtk"))
+        assertTrue(retryCountdownLabel(9_000, 1).contains("09 dtk"))
+        assertEquals(retryCountdownLabel(12_000, 1).length,
+            retryCountdownLabel(9_000, 1).length)
+        assertTrue(retryCountdownLabel(9_000, 1)
+            .contains("Coba sekarang/Batal/Tunda"))
+        assertTrue(retryCountdownVisible(true, 1_000))
+        assertFalse(retryCountdownVisible(false, 1_000))
+        assertFalse(retryCountdownVisible(true, 0))
+        assertEquals(4_000L, retryCountdownRemaining(10_000, 6_000))
+        assertEquals(0L, retryCountdownRemaining(10_000, 99_000))
+        // TalkBack awal+akhir (+tunda), tick diam.
+        assertTrue(retryCountdownAnnounce("awal")!!
+            .contains("tekanan waktu"))
+        assertTrue(retryCountdownAnnounce("akhir")!!
+            .contains("jalan sekarang"))
+        assertTrue(retryCountdownAnnounce("tunda")!!
+            .contains("ditunda"))
+        assertEquals(null, retryCountdownAnnounce("tick"))
+        assertEquals("Coba sekarang", retryNowLabel())
+        assertEquals("Tunda retry", retryDeferLabel())
+        assertFalse(retryLocksOtherAccounts())
     }
 }

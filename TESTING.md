@@ -97,3 +97,36 @@ screenshot bila FAIL. Bug flaky: ulangi 5 kali, catat repro rate
   (quota terbaca/belum, error, cek jalan); Buka lebar di bawah,
   tombol 48dp, teks status tidak menggeser layout (5/5 buka-tutup).
 - [ ] Log: ukuran dibatasi, ekspor log tanpa password/cookie/token/OTP.
+
+## Loop swarm 4 / regresi UI (0.7.0.0.7-beta, ditahan)
+
+Catat per rilis: model HP, Android, versi app, font 1,0/1,3/2,0x,
+TalkBack satu putaran, terang/gelap/grayscale, wallpaper ekstrem,
+layar pendek/belah, 0/1/6 akun. Gerbang HP belum lolos sampai bukti
+ini ada; jangan klaim dari audit kertas.
+
+- [ ] Cache offline: kill app + proxy mati, buka lagi label Terakhir
+  + jam tampil tanpa kedip/kosong.
+- [ ] Slider turun di bawah jumlah akun lalu restart: akun tidak
+  hilang/logout, nilai persisten, sematan melebihi cap dilabeli dan
+  semat baru ditolak terang.
+- [ ] Screenshot font 1,3x enam akun: status+jam+exit+kuota+cache
+  Hidup/Ditangguhkan utuh, tanpa scroll paksa.
+- [ ] Pindah 6 akun 5 putaran cap maks + cap turun di tengah:
+  identitas/routing tidak silang, app tidak dimatikan, korban LRU
+  sesuai urutan konfirmasi.
+- [ ] Disk cache profil di atas cap: hanya folder cache murni
+  dirapikan, sesi/login tetap (buka lagi tetap login).
+- [ ] Buka banyak akun cold beruntun: stagger, tidak stampede,
+  log panas/baterai kualitatif.
+- [ ] Skeleton dipaksa lama (proxy lambat/mati): timeout tampil
+  Coba lagi + Batal pindah, bukan loading abadi.
+- [ ] Checklist regresi tiap batch UI: sentuh min 48dp, kontras
+  teks 4,5:1, CTA tidak terpotong, label TalkBack ber-nama akun,
+  fokus dialog balik pemicu, status beda tanpa warna, hasil
+  getar/toast selalu ada teks menetap bisa dibaca ulang.
+- [ ] Filter: fade halus, posisi scroll balik saat filter kembali;
+  slider nilai terbaca screen reader, scroll di luar thumb jalan.
+
+- [ ] Loop9: cold start cap naik bertahap label jujur slider tetap; frame avatar besar poster bukan OOM; timeout pulih-gagal lagi diumumkan, tick sama diam; retry hitung mundur + Berhenti batalkan, batas berhenti, sesi kedaluwarsa tanpa retry, akun lain bisa dibuka; cache korup (akun/events/log/avatar) kosong-jujur bukan crash sesi tetap.
+- [ ] Loop10: cap naik nunggu stabil 3dtk+margin PSS (turun seketika, PSS/hit-rate/baterai-panas 30 menit dicatat); frame avatar eviksi tak terlihat dulu tampil aman; countdown %02d tidak geser tombol, TalkBack awal+akhir saja, Coba sekarang/Batal/Tunda selalu bisa, latar-resume sisa benar, tanpa jadwal otomatis countdown tidak tampil.

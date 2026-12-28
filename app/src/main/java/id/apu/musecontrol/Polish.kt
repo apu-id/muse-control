@@ -18,6 +18,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +34,11 @@ object Recent {
     fun at(c: Context, id: String) = prefs(c).getLong(id, 0L)
 }
 
-/** Gentle one-shot entrance for cards and banners. */
+/** Entrance satu kali 180ms tanpa stagger: filter beruntun memotong
+ *  animasi (kartu lama tidak fade ulang karena key akun), kartu
+ *  hantu alpha<0,99 tidak bisa dipencet, kurangi gerak = seketika.
+ *  Update kuota/exit di tengah fade tidak memicu animasi kedua
+ *  (remember/LaunchedEffect Unit). */
 @Composable fun Modifier.fadeSlide(index: Int = 0): Modifier {
     val ctx = LocalContext.current
     val reduceMotion = remember {
@@ -42,12 +48,23 @@ object Recent {
     val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!reduceMotion)
-            progress.animateTo(1f, tween(320, delayMillis = index.coerceAtMost(8) * 35, easing = FastOutSlowInEasing))
+            progress.animateTo(1f, tween(cardFadeMs(false),
+                easing = FastOutSlowInEasing))
     }
-    return graphicsLayer {
-        alpha = progress.value
-        translationY = (1f - progress.value) * 18f
-    }
+    return this
+        .pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (!ghostCardClickable(progress.value))
+                        event.changes.forEach { it.consume() }
+                }
+            }
+        }
+        .graphicsLayer {
+            alpha = progress.value
+            translationY = (1f - progress.value) * 10f
+        }
 }
 
 /** Status pill teks saja (Online/Offline/Captcha + jam), tanpa dot/simbol.

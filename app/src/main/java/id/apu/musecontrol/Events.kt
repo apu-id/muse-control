@@ -34,6 +34,10 @@ object Events {
     fun read(c: Context): List<List<String>> {
         val f = File(c.filesDir, "events.log")
         if (!f.exists()) return emptyList()
-        return f.readLines().map { it.split("\t") }.filter { it.size == 4 }
+        // Baris/file korup: lewati yang rusak, kosong jujur kalau
+        // tidak terbaca, jangan crash daftar akun.
+        return runCatching {
+            f.readLines().map { it.split("\t") }.filter { it.size == 4 }
+        }.getOrDefault(emptyList())
     }
 }

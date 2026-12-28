@@ -8,6 +8,9 @@ import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +20,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,8 +48,36 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 
+val AppColorsLight = lightColorScheme(
+    primary = Color(0xFF8A3B12), onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFE3D6), onPrimaryContainer = Color(0xFF4A1700),
+    secondary = Color(0xFF4B3A8F), onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE7DEFF), onSecondaryContainer = Color(0xFF2E1B5E),
+    tertiary = Color(0xFF0B5C40), onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFFAF8FC), onBackground = Color(0xFF1C1A24),
+    surface = Color(0xFFFAF8FC), onSurface = Color(0xFF1C1A24),
+    surfaceVariant = Color(0xFFE8E2F0), onSurfaceVariant = Color(0xFF4A4458),
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF4F1F8),
+    surfaceContainer = Color(0xFFEFEBF4), surfaceContainerHigh = Color(0xFFE9E3F2),
+    surfaceContainerHighest = Color(0xFFE2DAEE),
+    outline = Color(0xFF6B637D), outlineVariant = Color(0xFFCFC7DE),
+    error = Color(0xFFB3261E), onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFF9DEDC), onErrorContainer = Color(0xFF410E0B)
+)
+/** Tipografi konsisten, tidak lebay: judul tegas, isi 14sp, label 12sp. */
+val AppTypography = Typography(
+    titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Light),
+    labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+)
 val AppColors = darkColorScheme(
     primary = Color(0xFFFFB59B), onPrimary = Color(0xFF4A1700),
     primaryContainer = Color(0xFF5A2A18), onPrimaryContainer = Color(0xFFFFE3D6),
@@ -50,6 +93,35 @@ val AppColors = darkColorScheme(
     outline = Color(0xFF554E66), outlineVariant = Color(0xFF373243),
     error = Color(0xFFFF9D94), onError = Color(0xFF5A0F0A)
 )
+/** Material You bersih: dynamic color Android 12+ (API 31) ikut
+ *  wallpaper sistem, dark/light ikut sistem. Di bawah API 31 fallback
+ *  aman ke tema sendiri AppColors/AppColorsLight kontras aman.
+ *  Warna status Online/Offline/Captcha tetap semantik (statusColor),
+ *  tidak ikut dynamic biar makna + kontras tidak berubah. */
+@Composable fun appColorScheme(): ColorScheme {
+    val dark = isSystemInDarkTheme()
+    val context = LocalContext.current
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S)
+        return if (dark) AppColors else AppColorsLight
+    val dyn = if (dark) dynamicDarkColorScheme(context)
+        else dynamicLightColorScheme(context)
+    val safe = if (dark) AppColors else AppColorsLight
+    // Wallpaper ekstrem tidak boleh merusak kontras teks/pill/kuota:
+    // aksen dynamic, netral+semantik dikunci palet aman.
+    return dyn.copy(background = safe.background, onBackground = safe.onBackground,
+        surface = safe.surface, onSurface = safe.onSurface,
+        surfaceVariant = safe.surfaceVariant,
+        onSurfaceVariant = safe.onSurfaceVariant,
+        surfaceContainerLowest = safe.surfaceContainerLowest,
+        surfaceContainerLow = safe.surfaceContainerLow,
+        surfaceContainer = safe.surfaceContainer,
+        surfaceContainerHigh = safe.surfaceContainerHigh,
+        surfaceContainerHighest = safe.surfaceContainerHighest,
+        outline = safe.outline, outlineVariant = safe.outlineVariant,
+        error = safe.error, onError = safe.onError,
+        errorContainer = safe.errorContainer,
+        onErrorContainer = safe.onErrorContainer)
+}
 object Space { val xs=4.dp; val sm=8.dp; val md=12.dp; val lg=16.dp; val xl=24.dp }
 val CardRadius = 18.dp
 val ButtonRadius = 12.dp
@@ -68,19 +140,38 @@ val AppShapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCor
     medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))
 val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0xFF2A2438), Color(0xFF17352B)))
 
-fun statusColor(status: String?) = when (status) {
-    "Hidup" -> Color(0xFF7DDC8B); "Mati" -> Color(0xFFFF8A80)
-    "Captcha" -> Color(0xFFFFD166); else -> Color(0xFFB8B3C4)
+@Composable fun statusColor(status: String?): Color {
+    val dark = isSystemInDarkTheme()
+    return when (status) {
+        "Hidup" -> if (dark) Color(0xFF7DDC8B) else Color(0xFF0B5220)
+        "Mati" -> if (dark) Color(0xFFFF8A80) else Color(0xFFB3261E)
+        "Captcha" -> if (dark) Color(0xFFFFD166) else Color(0xFF5F3B00)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 }
 
-@Composable fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(selected, onClick, { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+@Composable fun Chip(text: String, selected: Boolean, onClick: () -> Unit,
+                      enabled: Boolean = true) {
+    // Centang lebar tetap: slot 14dp selalu ada, chip tidak lompat lebar.
+    FilterChip(selected, onClick, { Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) {
+                Text(chipCheckSlot(selected), maxLines = 1) }
+            Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+        enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp)
             .semantics { contentDescription = "Filter $text" + if (selected) ", dipilih" else "" },
         shape = RoundedCornerShape(50),
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer))
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                .copy(alpha = 0.5f)),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = enabled, selected = selected,
+            borderColor = MaterialTheme.colorScheme.outline,
+            selectedBorderColor = MaterialTheme.colorScheme.primary,
+            disabledBorderColor = MaterialTheme.colorScheme.outlineVariant))
 }
 
 @Composable fun SectionTitle(text: String, subtitle: String? = null) {
@@ -97,13 +188,16 @@ fun statusColor(status: String?) = when (status) {
         open: Boolean, onToggle: () -> Unit,
         content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = androidx.compose.foundation.BorderStroke(1.dp,
+            MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xs),
             verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggle() }
-                .semantics { contentDescription =
-                    "$title, " + if (open) "terbuka, ketuk untuk menutup"
-                    else "tertutup, ketuk untuk membuka" },
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(CardRadius)).clickable { onToggle() }
+                .semantics {
+                    contentDescription = title
+                    stateDescription = if (open) "terbuka" else "tertutup"
+                },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -114,9 +208,13 @@ fun statusColor(status: String?) = when (status) {
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(if (open) "▾" else "▸",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary)
+                Box(Modifier.size(32.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center) {
+                    Text(if (open) "▾" else "▸",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
             }
             AnimatedVisibility(open) {
                 Column(Modifier.fillMaxWidth().padding(bottom = Space.sm),
@@ -127,8 +225,8 @@ fun statusColor(status: String?) = when (status) {
 }
 
 @Composable fun InfoPill(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.13f))
-        .border(1.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50))
+    Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.18f))
+        .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(50))
         .padding(horizontal = 8.dp, vertical = 3.dp)) {
         Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, softWrap = false)
     }
@@ -153,18 +251,51 @@ fun accountInitials(label: String): String {
  *  di kartu (warna teks saja), bukan titik di avatar. */
 @Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null, animate: Boolean = true, size: androidx.compose.ui.unit.Dp = 56.dp) {
     val accent = accountAccent(accountId)
+    // Video/animasi avatar hanya jalan saat kartu di layar dan app
+    // foreground; offscreen/background = pause (hemat CPU/GPU).
+    var onScreen by remember { mutableStateOf(true) }
+    var foreground by remember { mutableStateOf(true) }
+    val avatarContext = LocalContext.current
+    val reduceMotion = remember {
+        android.provider.Settings.Global.getFloat(
+            avatarContext.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f) == 0f }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, e ->
+            foreground = e != Lifecycle.Event.ON_PAUSE &&
+                e != Lifecycle.Event.ON_STOP }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    // Frame akun tampil/foreground dilindungi eviksi budget
+    // decode; lepas layar/background = boleh dieviksi LRU.
+    DisposableEffect(accountId, onScreen, foreground) {
+        Avatars.noteVisible(accountId, onScreen, foreground)
+        onDispose { Avatars.noteVisible(accountId, false, false) }
+    }
     Box(Modifier.size(size).semantics { contentDescription = "Avatar $label, status ${statusLabel(status)}" }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(size).clip(CircleShape)
-            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
+        val density = LocalDensity.current
+        val screenH = with(density) {
+            LocalConfiguration.current.screenHeightDp.dp.toPx() }
+        Box(Modifier.size(size).onGloballyPositioned { c ->
+                val y = c.positionInWindow().y
+                onScreen = y + c.size.height > 0 && y < screenH }
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.35f), MaterialTheme.colorScheme.surfaceContainerHigh)))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center) {
             // Placeholder inisial selalu di belakang, ukuran sama persis;
             // avatar cache (file lokal, tampil tanpa buka slot) crossfade masuk.
             Text(accountInitials(label), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = accent)
+            val playing = avatarAnimationAllowed(animate, onScreen, foreground, reduceMotion)
+            // Pause tahan frame terakhir: view tetap terpasang,
+            // tidak ganti bitmap/decode ulang saat offscreen.
             val avatarState = when {
-                video != null && animate -> "video"
-                animated != null && animate -> "animasi"
+                video != null -> "video"
+                animated != null -> "animasi"
                 bitmap != null -> "bitmap"
                 else -> "placeholder"
             }
@@ -174,6 +305,7 @@ fun accountInitials(label: String): String {
                         "video" -> if (video != null) {
                             androidx.compose.runtime.key(video.absolutePath, video.lastModified()) {
                             var player: VideoView? = null
+                            val playingNow = playing
                             DisposableEffect(video.absolutePath) {
                                 onDispose { runCatching { player?.stopPlayback() } }
                             }
@@ -184,17 +316,27 @@ fun accountInitials(label: String): String {
                                 setOnPreparedListener { mp ->
                                     mp.isLooping = true; mp.setVolume(0f, 0f)
                                     mp.setVideoScalingMode(android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
-                                    start()
+                                    if (playingNow) start() else pause()
                                 }
-                            } }, modifier = Modifier.fillMaxSize())
+                            } }, update = { vv ->
+                                runCatching {
+                                    if (playingNow) { if (!vv.isPlaying) vv.start() }
+                                    else if (vv.isPlaying) vv.pause()
+                                }
+                            }, modifier = Modifier.fillMaxSize())
                             }
                         }
                         "animasi" -> if (animated != null) {
-                            DisposableEffect(animated) { animated.start(); onDispose { animated.stop() } }
+                            DisposableEffect(animated) { onDispose { animated.stop() } }
                             AndroidView(factory = { ctx -> ImageView(ctx).apply {
                                 scaleType = ImageView.ScaleType.CENTER_CROP
                                 contentDescription = "Avatar $label"
-                            } }, update = { it.setImageDrawable(animated) }, modifier = Modifier.fillMaxSize())
+                            } }, update = {
+                                if (it.drawable !== animated)
+                                    it.setImageDrawable(animated)
+                                if (playing) animated.start()
+                                else animated.stop()
+                            }, modifier = Modifier.fillMaxSize())
                         }
                         "bitmap" -> if (bitmap != null) Image(bitmap.asImageBitmap(),
                             contentDescription = "Avatar $label",

@@ -126,3 +126,27 @@ Belum ada screenshot resmi di README ini.
 
 Belum ada file lisensi di repo ini; anggap semua hak dilindungi sampai
 lisensi ditambahkan.
+
+## Cache akun Hidup/Ditangguhkan
+
+Hidup = halaman siap tanpa muat ulang; Ditangguhkan = sesi tetap,
+buka lagi memuat ulang. Slider Pengaturan mengatur maks akun Hidup
+(cap keras, ikut RAM perangkat). Sematan favorit anti Ditangguhkan
+di dalam cap; sematan penuh/melebihi cap ditolak/dilabeli terang,
+cap tidak dilanggar diam-diam. Turun cap minta konfirmasi urutan
+akun yang Ditangguhkan; Urungkan hanya membalik cap, halaman yang
+sudah Ditangguhkan tidak hidup lagi otomatis. Tap akun selalu prioritas
+pertama (stagger hanya antrian bulk). Hemat baterai sistem menurunkan cap
+otomatis dengan label jujur; pilihan slidermu tidak ditimpa. Cap naik menunggu stabil terukur beberapa detik + margin PSS positif (turun seketika). Retry gagal terjadwal menampilkan hitung mundur; selalu bisa Coba sekarang, Batal, atau Tunda tanpa tekanan waktu. Cache avatar/
+kuota terkunci identitas akun dan dibuang saat logout/login ulang/impor
+cookie, jadi tidak ketukar antar-akun; kuota lewat 24 jam dan avatar lewat
+7 hari dilabeli lama.
+
+## Batas WebView/checkpoint
+
+Halaman muse.ai, login, checkpoint, dan captcha di dalam WebView
+di luar kendali app. Yang dijamin app: chrome/bar akun berlabel,
+jalan keluar ‹ Akun selalu ada, loading diumumkan, timeout memuat
+menampilkan Coba lagi/Batal pindah, dan status hasil tampil sebagai
+teks menetap yang bisa dibaca ulang (bukan cuma getar/toast).
+Pola kartu/chip/switch/dialog dibekukan; komponen baru wajib uji baru.

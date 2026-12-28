@@ -61,8 +61,30 @@ class Store(context: Context) {
     }
 
     fun load(): List<Account> {
-        val arr = JSONArray(openText(prefs.getString("data", null) ?: return emptyList()))
-        return List(arr.length()) { Account.from(arr.getJSONObject(it)) }
+        // Prefs korup (tipe salah dll): kosong jujur, bukan crash.
+        val raw = runCatching { prefs.getString("data", null) }
+            .getOrNull() ?: return emptyList()
+        // Migrasi upgrade: format lama akun polos JSON tetap dibaca,
+        // lalu langsung disimpan ulang terenkripsi. Sealed rusak =
+        // kosong jujur, bukan crash (sesi WebView per akun tidak
+        // disentuh migrasi ini).
+        val text = when (legacyFormatKind(raw)) {
+            "akun-polos-lama", "json-lama" -> raw
+            else -> runCatching { openText(raw) }.getOrNull() ?: return emptyList()
+        }
+        val arr = runCatching {
+            if (text.trimStart().startsWith("{"))
+                JSONObject(text).optJSONArray("accounts") ?: JSONArray()
+            else JSONArray(text)
+        }.getOrNull() ?: return emptyList()
+        // Satu entri korup tidak menjatuhkan semua akun: entri
+        // rusak dilewati, yang valid tetap dipakai; semua rusak =
+        // kosong jujur. Sesi WebView per akun tidak disentuh.
+        val list = (0 until arr.length()).mapNotNull { i ->
+            runCatching { Account.from(arr.getJSONObject(i)) }.getOrNull()
+        }.filter { safeAccountKey(it.id) }
+        if (legacyFormatKind(raw) != "sealed") runCatching { save(list) }
+        return list
     }
 
     fun save(list: List<Account>) {

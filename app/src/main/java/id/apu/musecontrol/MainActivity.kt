@@ -36,6 +36,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,9 +83,20 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStop() { stoppedAt = SystemClock.elapsedRealtime(); super.onStop() }
     override fun onResume() { super.onResume(); tick++ }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level); Slots.trim(this, level)
+    }
 
     private var cookieFor = ""
     private var logFor by mutableStateOf<String?>(null)
+    // Batal pindah dari slot: buka lagi akun sebelumnya utuh sekali.
+    private var reopenAccountId by mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent); setIntent(intent)
+        intent.getStringExtra("reopenAccountId")
+            ?.takeIf { it.isNotBlank() }?.let { reopenAccountId = it }
+        tick++
+    }
 
     private fun move(list: List<Account>, a: Account, step: Int): List<Account> {
         val i = list.indexOfFirst { it.id == a.id }
@@ -89,9 +109,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         locked = flag("lock").exists()
+        intent?.getStringExtra("reopenAccountId")
+            ?.takeIf { it.isNotBlank() }?.let { reopenAccountId = it }
         val store = Store(this)
         setContent {
-            MaterialTheme(colorScheme = AppColors, shapes = AppShapes) {
+            MaterialTheme(colorScheme = appColorScheme(), shapes = AppShapes, typography = AppTypography) {
                 Surface(Modifier.fillMaxSize()) {
                     if (locked) Column(Modifier.systemBarsPadding().fillMaxSize().padding(24.dp),
                         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -113,11 +135,46 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Main(store: Store) {
         var list by remember { mutableStateOf(store.load()) }
+        LaunchedEffect(list.size) { Slots.noteAccountCount(this@MainActivity, list.size) }
+        LaunchedEffect(reopenAccountId, list) {
+            val id = reopenAccountId ?: return@LaunchedEffect
+            reopenAccountId = null
+            list.firstOrNull { it.id == id }?.let { prev ->
+                Recent.mark(this@MainActivity, prev.id)
+                Slots.open(this@MainActivity, prev) }
+        }
         var label by remember { mutableStateOf("") }
         var proxy by remember { mutableStateOf("") }
         var phrase by remember { mutableStateOf("") }
         var message by remember { mutableStateOf("") }
+        var lastMessage by remember { mutableStateOf("") }
+        fun notice(text: String) { message = text; lastMessage = text }
+        fun notice(a: Account, text: String) {
+            // Banner foreground selalu berlabel akun asal; notif
+            // latar akun Ditangguhkan tetap mati (backgroundNoticeLabel).
+            notice("[${a.label}] $text")
+        }
+        // Hemat baterai sistem: cap cache turun otomatis + label
+        // jujur, pilihan slider user tidak ditimpa.
+        var powerSaveApplied by remember { mutableStateOf<Int?>(null) }
+        LaunchedEffect(tick, list.size) {
+            if (Slots.powerSave(this@MainActivity)) {
+                val cap = Slots.maxAlive(this@MainActivity, list.size)
+                if (Slots.aliveIds().size > cap && powerSaveApplied != cap) {
+                    powerSaveApplied = cap
+                    Slots.suspendExcess(this@MainActivity, cap)
+                    notice(powerSaveCapLabel(
+                        Slots.storedMax(this@MainActivity), true))
+                }
+            } else powerSaveApplied = null
+        }
         var editing by remember { mutableStateOf<Account?>(null) }
+        val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
+        var lastDialogAccount by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(editing) {
+            if (editing == null) lastDialogAccount?.let { id ->
+                runCatching { cardFocus[id]?.requestFocus() } }
+        }
         val events = remember(tick) { Events.read(this) }
 
         val savedUi = remember { UiPrefs.load(this@MainActivity) }
@@ -133,6 +190,14 @@ class MainActivity : ComponentActivity() {
                 require(parsed.first.isNotEmpty())
                 val arr = JSONArray(parsed.first.map { JSONArray(listOf(it.first, it.second)) })
                 flag("cookies_$cookieFor").writeText(store.sealText(arr.toString()))
+                // Impor cookie = identitas bisa berganti: avatar/kuota/
+                // state lama wajib invalidasi, jangan ketukar orang.
+                if (identityChangeInvalidates("impor-cookie")) {
+                    Avatars.delete(this@MainActivity, cookieFor)
+                    QuotaCache.delete(this@MainActivity, cookieFor)
+                    flag("webstate_$cookieFor").delete()
+                    flag("webpos_$cookieFor").delete()
+                }
                 Slots.reset(this@MainActivity, cookieFor)
                 "Cookie: ${parsed.first.size} siap, ${parsed.second} dilewati. Buka akunnya, lalu hapus file cookie."
             }.getOrDefault("Tidak ada cookie yang valid di file itu")
@@ -144,7 +209,7 @@ class MainActivity : ComponentActivity() {
                 "Backup harian aktif"
             }.getOrDefault("Lokasi ini tidak bisa dipakai untuk backup")
         }
-        fun update(new: List<Account>) { list = new; store.save(new) }
+        fun update(new: List<Account>) { list = new; store.save(new); Slots.noteAccountCount(this@MainActivity, new.size) }
         var pendingImport by remember { mutableStateOf<Transfer.Parsed?>(null) }
         fun transfer(uri: Uri?, export: Boolean) {
             if (uri == null) return
@@ -189,14 +254,21 @@ class MainActivity : ComponentActivity() {
             lastTap[key] = now; return true
         }
         var pathBusy by remember { mutableStateOf(setOf<String>()) }
+        // Penanda generasi: respons lama tidak menimpa data baru.
+        val pathGen = remember { mutableMapOf<String, Long>() }
         fun testPath(a: Account) {
             if (a.id in pathBusy || !guard("path-" + a.id)) return
+            val gen = (pathGen[a.id] ?: 0L) + 1
+            pathGen[a.id] = gen
             pathBusy = pathBusy + a.id
-            message = "Tes proxy ${a.label} jalan…"
+            notice(a, "Tes proxy jalan…")
             Thread {
                 val result = runCatching { PathTest.run(this@MainActivity, a) }
                     .getOrDefault("Tes proxy ${a.label}: gagal")
-                runOnUiThread { pathBusy = pathBusy - a.id; message = result; tick++ }
+                runOnUiThread {
+                    pathBusy = pathBusy - a.id
+                    if (responseGenerationAccepted(pathGen[a.id] ?: 0L, gen)) {
+                        message = result; tick++ } }
             }.start()
         }
         val statuses = events.filter { it[2] == "status" }.associate { it[1] to it[3] }
@@ -228,7 +300,7 @@ class MainActivity : ComponentActivity() {
                 }
                 UnlockQueue.clear(this@MainActivity)
                 bulkRunning = false
-                message = "Antrian cek video lama dibersihkan, hasil belum diketahui di kartu"
+                notice("Antrian cek video lama dibersihkan, hasil belum diketahui di kartu")
             }
         }
         // Bulk serial: slot selesai -> balik Main -> buka antrian berikutnya (maks 3).
@@ -237,9 +309,29 @@ class MainActivity : ComponentActivity() {
             val nextId = UnlockQueue.peek(this@MainActivity)
             val next = list.firstOrNull { it.id == nextId }
             if (next == null) { bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Cek video bulk selesai, hasil di tiap kartu" }
-            else { Recent.mark(this@MainActivity, next.id); Slots.open(this@MainActivity, next, unlock = true) }
+            else { Recent.mark(this@MainActivity, next.id); Slots.open(this@MainActivity, next, unlock = true, userTap = false) }
         }
-        var showSettings by remember { mutableStateOf(false) }
+        val mainScroll = rememberScrollState()
+        // Jangkar akun teratas terlihat (bukan piksel) buat balik
+        // dari navigasi; ganti filter sengaja = mulai atas, posisi
+        // lama tidak dipulihkan.
+        var topAnchorId by rememberSaveable { mutableStateOf<String?>(null) }
+        var prevShownIds by remember { mutableStateOf(listOf<String>()) }
+        // TalkBack filter beruntun: umumkan hasil terakhir saja
+        // sesudah tenang, bukan tiap chip.
+        var filterAnnounced by remember { mutableIntStateOf(-1) }
+        var filterChangedAt by remember { mutableLongStateOf(0L) }
+        var focusedAccountId by remember { mutableStateOf<String?>(null) }
+        var prevFilterKey by remember { mutableStateOf("") }
+        val filterKey = "$filter|$statusFilter|$byRecent"
+        LaunchedEffect(filterKey) {
+            if (prevFilterKey.isNotEmpty() && prevFilterKey != filterKey) {
+                scrollRestoreAnchor(true, topAnchorId, emptyList())
+                mainScroll.scrollTo(0)
+            }
+            prevFilterKey = filterKey
+        }
+        var showSettings by rememberSaveable { mutableStateOf(false) }
         // Section Pengaturan collapse/expand, state persisten.
         var settingsOpen by remember {
             mutableStateOf(UiPrefs.loadSettingsOpen(this@MainActivity)) }
@@ -307,7 +399,42 @@ class MainActivity : ComponentActivity() {
         // gap 6 + filter satu baris 48), banner masalah +46 = 164dp.
         // Kartu 88dp gap 8 -> layar 740dp = 6 akun utuh tanpa scroll.
         // Hitungan di AntiScrollLayout + unit test.
-        Column(Modifier.systemBarsPadding().padding(horizontal = 12.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+        val activeId = list.maxByOrNull { Recent.at(this@MainActivity, it.id) }
+            ?.takeIf { Recent.at(this@MainActivity, it.id) > 0 }?.id
+        val shown = list.filter { (filter == "Semua" || it.group == filter) &&
+                it.label.contains(query.trim(), ignoreCase = true) &&
+                (statusFilter == null || statuses[it.id] == statusFilter ||
+                    (statusFilter == "Belum dicek" &&
+                        statuses[it.id] !in listOf("Hidup", "Mati", "Captcha"))) }
+            .sortedByDescending { if (byRecent) Recent.at(this@MainActivity, it.id) else 0L }
+            .sortedByDescending { it.pinned }
+        // Fokus kartu hilang karena terfilter: pindah ke kartu
+        // pertama. Jumlah hasil diumumkan di baris filter (liveRegion,
+        // cuma berubah saat user ganti filter/cari, polling diam).
+        LaunchedEffect(shown.map { it.id }, message.isNotEmpty()) {
+            // Jangkar terhapus/terfilter/banner tengah: cadangan akun
+            // terdekat, posisi tidak lompat ke atas diam-diam.
+            val ids = shown.map { it.id }
+            if (topAnchorId != null && topAnchorId !in ids)
+                topAnchorId = bannerScrollAnchor(topAnchorId, prevShownIds, ids)
+            if (ids.isNotEmpty()) prevShownIds = ids
+        }
+        LaunchedEffect(filterKey, query, shown.size) {
+            filterChangedAt = SystemClock.elapsedRealtime()
+            kotlinx.coroutines.delay(announceDelayMs(false))
+            if (filterAnnounceDue(filterChangedAt,
+                    SystemClock.elapsedRealtime()))
+                filterAnnounced = shown.size
+        }
+        LaunchedEffect(filterKey, query, shown.map { it.id }) {
+            val target = focusAfterFilter(focusedAccountId, shown.map { it.id })
+            if (focusedAccountId != null && target != focusedAccountId &&
+                target != null) {
+                focusedAccountId = target
+                runCatching { cardFocus[target]?.requestFocus() }
+            }
+        }
+        Column(Modifier.systemBarsPadding().padding(horizontal = 12.dp).verticalScroll(mainScroll).padding(vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val health = if (list.isEmpty()) null else remember(tick, list) { healthSummary(
                 list.map { it.label },
@@ -334,6 +461,20 @@ class MainActivity : ComponentActivity() {
             }
             AnimatedVisibility(headerOpen) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (lastMessage.isNotEmpty()) Text(
+                        persistentStatusOneLine(lastMessage),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics {
+                            contentDescription =
+                                persistentStatusOneLine(lastMessage) })
+                    Text(cacheSummaryLabel(Slots.aliveIds().size, list.size,
+                            list.count { it.pinned },
+                            Slots.maxAlive(this@MainActivity, list.size)) +
+                        " · " + cacheExplainOneLine(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     health?.let { Text(it.compactLine(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -354,9 +495,9 @@ class MainActivity : ComponentActivity() {
             }
             // Banner pesan (termasuk Tes proxy): bisa ditutup, hilang sendiri
             // sesudah 6 detik, dan dibersihkan saat app pause.
-            LaunchedEffect(message) {
-                if (message.isNotEmpty()) { kotlinx.coroutines.delay(6000); message = "" }
-            }
+            // Teks status menetap sampai ditutup sendiri (getar/toast
+            // bukan satu-satunya tanda); salinan terakhir bisa dibaca
+            // ulang di Detail header sesudah banner ditutup.
             DisposableEffect(Unit) {
                 val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
                     if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) message = ""
@@ -365,14 +506,21 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycle.removeObserver(obs) }
             }
             AnimatedVisibility(message.isNotEmpty()) {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                    Row(Modifier.heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp),
+                    Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(message, Modifier.weight(1f), maxLines = 1,
+                        Text(message, Modifier.weight(1f)
+                            .semantics { liveRegion =
+                                // Assertive cuma kritis/penghalang;
+                                // rutin+timeout polite.
+                                if (assertiveAnnounce(message))
+                                    LiveRegionMode.Assertive
+                                else LiveRegionMode.Polite },
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
-                        TextButton({ message = "" }, Modifier.widthIn(min = 48.dp).heightIn(min = 40.dp)
+                        TextButton({ message = "" }, Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
                             .semantics { contentDescription = "Tutup pesan" }) { Text("✕") }
                     }
                 }
@@ -383,9 +531,9 @@ class MainActivity : ComponentActivity() {
             val autoEffectiveLabels = autoEffective.map { it.label }
             val autoSignature = autoEffective.joinToString(",") { it.id }
             if (autoEffectiveLabels.isNotEmpty() && autoBannerDismissed != autoSignature) {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Row(Modifier.heightIn(min = 40.dp).padding(start = 12.dp, end = 4.dp),
+                    Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("⚠ Auto-approve ON (${autoEffectiveLabels.joinToString(", ")}): " +
                             "kartu approval email/MCP diklik otomatis.",
@@ -394,14 +542,14 @@ class MainActivity : ComponentActivity() {
                             overflow = TextOverflow.Ellipsis)
                         TextButton({ autoBannerDismissed = autoSignature
                             UiPrefs.saveAutoBannerDismissed(this@MainActivity, autoSignature) },
-                            Modifier.widthIn(min = 48.dp).heightIn(min = 40.dp)
+                            Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
                             .semantics { contentDescription = "Tutup peringatan auto-approve" }) { Text("✕") }
                     }
                 }
             }
             release?.let { r ->
                 // Banner update satu baris 48dp, detail di Pengaturan.
-                Card(Modifier.fillMaxWidth().fadeSlide(1), shape = RoundedCornerShape(16.dp),
+                Card(Modifier.fillMaxWidth().fadeSlide(1), shape = RoundedCornerShape(CardRadius),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -425,15 +573,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+            AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Tambah akun", "Proxy per akun, kosong berarti tanpa proxy")
                     OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
-                    OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 3,
+                    OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(),
+                        isError = proxy.isNotBlank() && parseProxy(proxy.trim()) == null,
+                        singleLine = false, maxLines = 3,
                         visualTransformation = MaskProxyPassword,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                         label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("wss://host/ws?k=token") },
-                        supportingText = { Text(proxyHint(proxy)) })
+                        supportingText = { Text(if (proxy.isNotBlank() && parseProxy(proxy.trim()) == null) "Error: format proxy salah, contoh wss://host/ws?k=token" else proxyHint(proxy)) })
                     TextButton({ pasteProxy { proxy = it } }) { Text("Tempel dari clipboard") }
                     Button({
                         val p = parseProxy(proxy.trim())
@@ -458,7 +608,7 @@ class MainActivity : ComponentActivity() {
             if (showSettings) Dialog(onDismissRequest = { showSettings = false },
                 properties = DialogProperties(usePlatformDefaultWidth = false)) {
                 Surface(Modifier.fillMaxSize().systemBarsPadding()) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
                     .padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -477,10 +627,224 @@ class MainActivity : ComponentActivity() {
                     val lock = remember(tick) { flag("lock").exists() }
                     Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Auto-approve global", Modifier.weight(1f))
-                        Switch(auto, { if (it) autoConfirm = "global" else setFlag("auto_on", false) })
+                        Switch(auto, { if (it) autoConfirm = "global" else setFlag("auto_on", false) },
+                            Modifier.semantics {
+                                contentDescription = autoApproveSwitchLabel(auto, "global")
+                                stateDescription = if (auto) "menyala" else "mati" })
                     }
                     Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Kunci aplikasi", Modifier.weight(1f)); Switch(lock, { setFlag("lock", it) })
+                    }
+                    Surface(shape = RoundedCornerShape(CardRadius),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = androidx.compose.foundation.BorderStroke(1.dp,
+                            MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = Space.md, vertical = Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    val sliderMax = Slots.effectiveMax(this@MainActivity, list.size)
+                    var pendingCacheMax by remember { mutableStateOf<Int?>(null) }
+                    var undoCacheMax by remember { mutableStateOf<Int?>(null) }
+                    var undoPinId by remember { mutableStateOf<String?>(null) }
+                    var cacheMax by remember(tick, sliderMax) {
+                        mutableIntStateOf(Slots.maxAlive(this@MainActivity, list.size)
+                            .coerceIn(SLOT_CACHE_MIN, sliderMax)) }
+                    Row(Modifier.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Akun Hidup (cache)", Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge)
+                        Surface(shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(slotCacheLabel(cacheMax, list.size),
+                                Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Text(cacheExplainOneLine(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (Slots.powerSave(this@MainActivity)) Text(
+                        powerSaveCapLabel(
+                            Slots.storedMax(this@MainActivity), true),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                    Text(sliderValueLabel(cacheMax),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics {
+                            contentDescription = sliderValueLabel(cacheMax) })
+                    val victimId = nextSuspendVictim(Slots.aliveIds(),
+                        list.maxByOrNull { Recent.at(this@MainActivity, it.id) }?.id,
+                        list.filter { it.pinned }.map { it.id }.toSet() +
+                            Slots.aliveIds().filter {
+                                UnlockStateStore.load(this@MainActivity, it) != null },
+                        cacheMax)
+                    Text(pinCapLabel(list.count { it.pinned }, cacheMax),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (list.count { it.pinned } >= cacheMax)
+                            MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Korban berikutnya kalau turun: " +
+                        (victimId?.let { id -> list.firstOrNull { it.id == id }?.label ?: id }
+                            ?: "tidak ada") +
+                        " · pin favorit anti Ditangguhkan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    fun applyCache(next: Int) {
+                        val old = Slots.maxAlive(this@MainActivity, list.size)
+                        if (slotCacheNeedsConfirm(old, next, Slots.aliveIds().size))
+                            pendingCacheMax = next
+                        else {
+                            undoCacheMax = old
+                            flag("webview_cache_max").writeText(next.toString())
+                            Slots.noteAccountCount(this@MainActivity, list.size)
+                            tick++
+                        }
+                    }
+                    // Sematan penuh/melebihi cap: jalan keluar sekali
+                    // ketuk, bukan cuma label error.
+                    if (list.count { it.pinned } >= cacheMax) {
+                        val oldestPinned = list.firstOrNull { it.pinned }
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (pinOverflowAction(list.count { it.pinned },
+                                    cacheMax, sliderMax) == "naikkan-cap" ||
+                                cacheMax < sliderMax)
+                                Button({ cacheMax++; view.tick()
+                                    applyCache(cacheMax) },
+                                    Modifier.weight(1f).heightIn(min = 48.dp)) {
+                                    Text("Naikkan cap ke ${cacheMax + 1}",
+                                        maxLines = 1, softWrap = false) }
+                            // Pilihan aman (naikkan cap) dekat/utama;
+                            // lepas sematan jauh sesudah spacer +
+                            // urungkan, bukan ketuk tak sengaja.
+                            Spacer(Modifier.weight(0.5f))
+                            if (oldestPinned != null)
+                                OutlinedButton({
+                                    undoPinId = oldestPinned.id
+                                    update(list.map {
+                                        if (it.id == oldestPinned.id)
+                                            it.copy(pinned = false) else it })
+                                    notice(pinReleaseUndoLabel(
+                                        oldestPinned.label))
+                                }, Modifier.heightIn(min = 48.dp)) {
+                                    Text("Lepas sematan ${oldestPinned.label}",
+                                        maxLines = 2) }
+                        }
+                    }
+                    undoPinId?.let { pinId ->
+                        val pinLabel = list.firstOrNull { it.id == pinId }
+                            ?.label ?: pinId
+                        Row(Modifier.heightIn(min = 48.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(pinReleaseUndoLabel(pinLabel),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton({
+                                update(list.map {
+                                    if (it.id == pinId)
+                                        it.copy(pinned = true) else it })
+                                undoPinId = null
+                                notice("Sematan $pinLabel dipasang lagi")
+                            }, Modifier.heightIn(min = 48.dp)) {
+                                Text("Urungkan") }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton({ if (cacheMax > SLOT_CACHE_MIN) {
+                                cacheMax--; view.tick(); applyCache(cacheMax) } },
+                            Modifier.size(48.dp)
+                                .semantics { contentDescription = "Kurangi akun Hidup" },
+                            contentPadding = PaddingValues(0.dp)) { Text("−") }
+                    Slider(value = cacheMax.toFloat(),
+                        onValueChange = { val next = it.toInt()
+                                .coerceIn(SLOT_CACHE_MIN, sliderMax)
+                            if (next != cacheMax) view.tick()
+                            cacheMax = next },
+                        onValueChangeFinished = { applyCache(cacheMax) },
+                        valueRange = SLOT_CACHE_MIN.toFloat()..sliderMax.toFloat(),
+                        steps = sliderMax - SLOT_CACHE_MIN - 1,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .semantics { contentDescription =
+                                sliderValueLabel(cacheMax) + ", " + slotCacheLabel(cacheMax, list.size) })
+                        OutlinedButton({ if (cacheMax < sliderMax) {
+                                cacheMax++; view.tick(); applyCache(cacheMax) } },
+                            Modifier.size(48.dp)
+                                .semantics { contentDescription = "Tambah akun Hidup" },
+                            contentPadding = PaddingValues(0.dp)) { Text("+") }
+                    }
+                    Row(Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("1 · cuma aktif · geser di thumb, scroll di luar slider", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("$sliderMax · cap RAM", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Cap RAM perangkat: maks $sliderMax Hidup.",
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton({ cacheMax = SLOT_CACHE_DEFAULT.coerceAtMost(sliderMax)
+                            applyCache(cacheMax) },
+                            Modifier.heightIn(min = 48.dp)) { Text("Reset") }
+                    }
+                    undoCacheMax?.let { prev ->
+                        LaunchedEffect(prev, cacheMax) {
+                            kotlinx.coroutines.delay(UNDO_WINDOW_MS)
+                            if (undoCacheMax == prev) undoCacheMax = null }
+                        Row(Modifier.heightIn(min = 48.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Cache diubah ke $cacheMax Hidup. " + undoHonestLabel(prev),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton({ cacheMax = prev
+                                flag("webview_cache_max").writeText(prev.toString())
+                                undoCacheMax = null; tick++ },
+                                Modifier.heightIn(min = 48.dp)) { Text("Urungkan") }
+                        }
+                    }
+                    pendingCacheMax?.let { target ->
+                        AlertDialog(onDismissRequest = { pendingCacheMax = null
+                            cacheMax = Slots.maxAlive(this@MainActivity, list.size) },
+                            title = { Text("Tangguhkan akun aktif?") },
+                            text = { val order = slotSuspendOrder(
+                                    Slots.aliveIds(),
+                                    list.maxByOrNull { Recent.at(this@MainActivity, it.id) }?.id,
+                                    list.filter { it.pinned }.map { it.id }.toSet(), target)
+                                Text(order.size.toString() +
+                                " akun Hidup akan Ditangguhkan (LRU dulu): " +
+                                order.joinToString(", ") { id ->
+                                    list.firstOrNull { it.id == id }?.label ?: id } +
+                                ". Akun dibuka + pin favorit aman. Halaman dimatikan, " +
+                                "sesi/cookie tetap, bukan logout.") },
+                            confirmButton = { TextButton({
+                                undoCacheMax = Slots.maxAlive(this@MainActivity, list.size)
+                                flag("webview_cache_max").writeText(target.toString())
+                                Slots.suspendExcess(this@MainActivity, target)
+                                pendingCacheMax = null; tick++ },
+                                Modifier.heightIn(min = 48.dp)) { Text("Tangguhkan") } },
+                            dismissButton = { TextButton({ pendingCacheMax = null
+                                cacheMax = Slots.maxAlive(this@MainActivity, list.size) },
+                                Modifier.heightIn(min = 48.dp)) { Text("Batal") } })
+                    }
+                    coldStartLabel(cacheMax,
+                        Slots.coldAllowed(this@MainActivity, list.size))
+                        .takeIf { it.isNotEmpty() }?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text(slotCacheDesc(cacheMax, list.size) +
+                        " " + totalCacheLabel(Slots.aliveIds().size,
+                            Slots.totalPssMb(this@MainActivity),
+                            Slots.pssMeasured()) +
+                        " · " + batteryQualitative(cacheMax) +
+                        ". Memori rendah: paling lama Ditangguhkan otomatis.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     }
                     }
                     CollapsibleSection("Backup & ekspor",
@@ -526,7 +890,7 @@ class MainActivity : ComponentActivity() {
                 }
             } }
 
-            if (list.isEmpty()) Card(Modifier.fillMaxWidth().fadeSlide(2), shape = RoundedCornerShape(24.dp)) {
+            if (list.isEmpty()) Card(Modifier.fillMaxWidth().fadeSlide(2), shape = RoundedCornerShape(CardRadius)) {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AccountAvatar("Muse", null)
@@ -541,13 +905,24 @@ class MainActivity : ComponentActivity() {
                 // singkat + hitungan. Field cari hanya saat dibuka.
                 if (searchOpen) OutlinedTextField(query, { query = it },
                     Modifier.fillMaxWidth(), placeholder = { Text("Cari akun") },
-                    singleLine = true, shape = RoundedCornerShape(14.dp),
+                    singleLine = true, shape = RoundedCornerShape(CardRadius),
                     trailingIcon = { TextButton({
                         query = ""; searchOpen = false },
-                        Modifier.widthIn(min = 48.dp).heightIn(min = 40.dp)
+                        Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
                             .semantics { contentDescription = "Tutup cari" }) { Text("✕") } },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
-                Row(Modifier.horizontalScroll(rememberScrollState()),
+                // Banner gantikan baris filter sementara: chrome tetap,
+                // daftar tidak lompat. Banner sendiri di atas (48dp).
+                val bannerActive = message.isNotEmpty() || release != null ||
+                    (autoEffectiveLabels.isNotEmpty() &&
+                        autoBannerDismissed != autoSignature)
+                if (!bannerReplacesFilter(bannerActive))
+                Row(Modifier.horizontalScroll(rememberScrollState())
+                    .heightIn(min = 48.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite
+                        contentDescription = filterResultLabel(
+                            if (filterAnnounced >= 0) filterAnnounced
+                            else shown.size) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!searchOpen) Chip("🔍", query.isNotEmpty()) { searchOpen = true }
@@ -570,29 +945,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val activeId = list.maxByOrNull { Recent.at(this@MainActivity, it.id) }?.takeIf { Recent.at(this@MainActivity, it.id) > 0 }?.id
-            val shown = list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) &&
-                    (statusFilter == null || statuses[it.id] == statusFilter ||
-                        (statusFilter == "Belum dicek" &&
-                            statuses[it.id] !in listOf("Hidup", "Mati", "Captcha"))) }
-                .sortedByDescending { if (byRecent) Recent.at(this@MainActivity, it.id) else 0L }
-                .sortedByDescending { it.pinned }
-            if (list.isNotEmpty() && shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+            if (list.isNotEmpty() && shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius)) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Tidak ada akun yang cocok")
-                    Text("Filter aktif: grup $filter" +
-                        (statusFilter?.let { " · status ${statusLabel(it)}" } ?: "") +
-                        (query.trim().takeIf { it.isNotEmpty() }?.let { " · cari \"$it\"" } ?: ""),
+                    Text(emptyFilterLabel(query, filter, statusFilter),
+                        modifier = Modifier.semantics {
+                            contentDescription = emptyFilterLabel(query, filter, statusFilter) })
+                    Text("Reset filter buat tampilkan semua akun",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton({ query = ""; searchOpen = false; filter = "Semua"; statusFilter = null }, Modifier.heightIn(min = 48.dp)) { Text("Hapus filter") }
+                    TextButton({ query = ""; searchOpen = false; filter = "Semua"; statusFilter = null }, Modifier.heightIn(min = 48.dp)) { Text("Reset filter") }
                 }
             }
             shown.forEachIndexed { index, a ->
                 fun last(kind: String) = events.lastOrNull { it[1] == a.id && it[2] == kind }
                 val status = last("status")
                 val exit = last("exit")
-                val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
+                val due = quotaResetDue(a.reset, LocalDate.now(java.time.ZoneId.systemDefault()))
                 // Kartu anti-scroll min 88dp: padding 10+10, baris utama
                 // 52 (avatar 44, Buka 48, overflow 48), gap 6, bar kuota 6.
                 // Nama+status+jam satu baris, exit+kuota satu baris ringkas,
@@ -612,88 +980,164 @@ class MainActivity : ComponentActivity() {
                 val avatarState = remember(a.id, tick) {
                     Avatars.lastState(this@MainActivity, a.id) }
                 val avatarStateText = avatarStateLabel(avatarState)
+                // TTL jitter per akun: kedaluwarsa tidak bareng,
+                // refresh tidak stampede (batas ttlRefreshAllowed).
+                val quotaStale = quotaInfo != null && ttlExpiredMonotonic(
+                    "quota", quotaInfo.checkedAt,
+                    System.currentTimeMillis(),
+                    quotaInfo.checkedElapsed,
+                    android.os.SystemClock.elapsedRealtime(),
+                    ttlJitterMs("quota", a.id))
+                val avatarAge = remember(a.id, tick) {
+                    Avatars.cacheCheckedAt(this@MainActivity, a.id) }
                 val quotaLine = when {
-                    quotaInfo != null -> quotaInfo.shortLabel()
+                    quotaInfo != null -> quotaInfo.shortLabel() +
+                        if (quotaStale) " lama" else ""
                     manualPct != null -> "Kuota ${100 - manualPct}%"
                     else -> "Kuota —"
                 }
                 val quotaFull = when {
                     quotaInfo != null -> quotaInfo.label()
                     manualPct != null -> "Kuota manual $manualPct% terpakai" +
-                        (if (a.reset.isNotEmpty()) " · reset ${a.reset}" else "")
+                        (if (a.reset.isNotEmpty()) " · " + quotaResetLabel(a.reset, java.time.ZoneId.systemDefault().id) else "")
                     else -> "Kuota belum terbaca, " + quotaReasonLabel(quotaReason)
                 }
-                key(a.id) { Card(Modifier.fillMaxWidth().heightIn(min = 88.dp).fadeSlide(index + 2)
+                val cardInteraction = remember(a.id) { MutableInteractionSource() }
+                val cardPressed by cardInteraction.collectIsPressedAsState()
+                val cardFocused by cardInteraction.collectIsFocusedAsState()
+                key(a.id) { Card(onClick = { if (guard("open-" + a.id)) { view.tick()
+                        Recent.mark(this@MainActivity, a.id)
+                        Slots.open(this@MainActivity, a) } },
+                    interactionSource = cardInteraction,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp)
+                    .then(if (cardMaxHeightDp(
+                            androidx.compose.ui.platform.LocalDensity.current.fontScale)
+                            == Int.MAX_VALUE) Modifier
+                        else Modifier.heightIn(max = 112.dp))
+                    .fadeSlide(index + 2)
+                    // Kartu satu grup baca: semantics gabung di kartu,
+                    // tombol Buka/⋮ tetap fokus sendiri di dalamnya.
                     .semantics { contentDescription = "Akun ${a.label}, status " +
                         statusLabel(status?.get(3)) +
                         (status?.get(0)?.let { " jam $it" } ?: "") +
-                        (if (a.id == activeId) ", sedang dipakai" else "") +
+                        (if (a.id == activeId) ", aktif sedang dipakai" else "") +
+                        (if (a.pinned) ", dipin" else "") +
+                        ", cache " + cacheStateLabel(
+                            a.id in Slots.aliveIds()) +
                         (avatarStateText?.let { ", avatar $it" } ?: "") +
+                        (if (avatarAge > 0) ", avatar " + cacheAgeLabel(
+                            "avatar", avatarAge,
+                            System.currentTimeMillis()) else "") +
                         ", exit ${exit?.get(3) ?: "belum dicek"}" +
                         (if (status?.get(3) == "Mati") " (terakhir)" else "") +
-                        ", $quotaFull" +
+                        ", " + quotaTalkBackLabel(quotaInfo?.percentLeft
+                            ?: manualPct?.let { 100 - it }) + ", $quotaFull" +
+                        ", " + cardDataStateLabel(exit?.get(3), status?.get(3),
+                            quotaInfo != null || manualPct != null,
+                            exit?.get(3) in listOf("proxy gagal", "diblokir")) +
                         (unlockLast?.let { ", " + unlockLabel(it[3]) + " " + it[0] } ?: "") },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(CardRadius),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    border = androidx.compose.foundation.BorderStroke(1.dp,
-                        if (a.id == activeId) accountAccent(a.id).copy(alpha = 0.7f)
-                        else MaterialTheme.colorScheme.outlineVariant)) {
+                    border = androidx.compose.foundation.BorderStroke(
+                        if (cardPressed || cardFocused) 2.dp else 1.dp,
+                        when {
+                            cardPressed || cardFocused ->
+                                MaterialTheme.colorScheme.primary
+                            a.id == activeId -> accountAccent(a.id).copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.outlineVariant })) {
                     var cardVisible by remember(a.id) { mutableStateOf(false) }
                     var menuOpen by remember(a.id) { mutableStateOf(false) }
                     Column(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = 10.dp)
                         .onGloballyPositioned { c ->
                             val b = c.boundsInWindow()
                             cardVisible = b.bottom > 0f && b.top < view.height.toFloat()
+                            // Jangkar akun teratas terlihat (bukan piksel).
+                            if (b.top >= 0f && b.top < view.height.toFloat() &&
+                                index == shown.indexOfFirst {
+                                    it.id == a.id }) topAnchorId = a.id
+                            if (cardVisible && b.top in 0f..400f)
+                                topAnchorId = a.id
                         },
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            // Decode avatar besar di background thread,
+                            // terbatas 256px; kartu tampil inisial dulu.
+                            val avatarBmp by produceState<android.graphics.Bitmap?>(
+                                null, a.id, tick) {
+                                value = kotlinx.coroutines.withContext(
+                                    kotlinx.coroutines.Dispatchers.IO) {
+                                    Avatars.load(this@MainActivity, a.id) } }
+                            val avatarAnim by produceState<
+                                android.graphics.drawable.AnimatedImageDrawable?>(
+                                null, a.id, tick) {
+                                value = kotlinx.coroutines.withContext(
+                                    kotlinx.coroutines.Dispatchers.IO) {
+                                    Avatars.loadAnimated(this@MainActivity, a.id) } }
                             AccountAvatar(a.label, status?.get(3), a.id,
-                                remember(a.id, tick) { Avatars.load(this@MainActivity, a.id) },
-                                remember(a.id, tick) { Avatars.loadAnimated(this@MainActivity, a.id) },
+                                avatarBmp, avatarAnim,
                                 remember(a.id, tick) { Avatars.videoFile(this@MainActivity, a.id) },
                                 animate = cardVisible, size = 44.dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 // Status teks saja: Online/Offline/Captcha
                                 // + jam, warna di teks status, tanpa dot.
-                                Text(buildAnnotatedString {
-                                    append(listOfNotNull(a.label,
-                                        if (a.pinned) "📌" else null,
-                                        // "dipakai" bikin jam kepotong ellipsis
-                                        // (screenshot muse0): penanda cukup
-                                        // border aksen + semantics di bawah.
-                                        if (a.id == activeId) "▶" else null
-                                    ).joinToString(" ") + " · ")
-                                    withStyle(SpanStyle(color = statusColor(status?.get(3)))) {
-                                        append(statusLabel(status?.get(3)) +
-                                            (status?.get(0)?.takeLast(5)?.let { " · $it" } ?: ""))
-                                    }
-                                    if (avatarStateText != null) append(" · $avatarStateText")
-                                },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                                Text(cardExitQuotaLine(exit?.get(3), status?.get(3),
+                                Row(Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    // Alias panjang elipsis sendiri, tidak
+                                    // mendorong status/jam keluar kartu.
+                                    Text(listOfNotNull(a.label,
+                                            if (a.pinned) "📌" else null,
+                                            if (a.id == activeId) "▶" else null)
+                                            .joinToString(" "),
+                                        Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(statusSymbol(status?.get(3)) + " " +
+                                            statusLabel(status?.get(3)) +
+                                            (status?.get(0)?.takeLast(5)?.let { " · $it" } ?: "") +
+                                            (avatarStateText?.let { " · $it" } ?: ""),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = statusColor(status?.get(3)),
+                                        maxLines = 1, softWrap = false)
+                                }
+                                    Text(cardExitQuotaLine(exit?.get(3), status?.get(3),
                                         quotaLine, noProxy = a.type == "none") +
+                                    " · " + cacheStateLabel(
+                                        a.id in Slots.aliveIds()) +
                                     (unlockLast?.let { unlockCardLabel(it[3]) }
-                                        ?.let { " · $it" } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                        ?.let { " · $it" } ?: "") +
+                                    Recent.at(this@MainActivity, a.id).let { at ->
+                                        if (at > 0) " · " + dataAgeLabel(
+                                            System.currentTimeMillis() - at) +
+                                            if (dataStale(System.currentTimeMillis() - at))
+                                                " (data lama)" else ""
+                                        else "" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f) 2 else 1,
                                     overflow = TextOverflow.Ellipsis,
                                     // Offline: baris exit stale abu, bukan merah aktif.
                                     color = when {
                                         status?.get(3) == "Mati" ->
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                        cardError || due -> MaterialTheme.colorScheme.error
+                                        exit?.get(3) in listOf("proxy gagal", "diblokir") || due ->
+                                            MaterialTheme.colorScheme.error
                                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     })
                             }
                             Button({ if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
                                 Slots.open(this@MainActivity, a) } },
                                 Modifier.widthIn(min = 64.dp).heightIn(min = 48.dp)
+                                    .focusRequester(cardFocus.getOrPut(a.id) { FocusRequester() })
+                                    .onFocusChanged { if (it.isFocused)
+                                        focusedAccountId = a.id }
                                     .semantics { contentDescription = "Buka akun ${a.label}" },
                                 shape = RoundedCornerShape(ButtonRadius),
                                 contentPadding = PaddingValues(horizontal = 10.dp)) {
-                                Text("Buka", maxLines = 1, softWrap = false) }
+                                Text(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360) "↪" else "Buka", maxLines = 1, softWrap = false) }
                             Box {
                                 OutlinedButton({ menuOpen = true },
                                     Modifier.size(48.dp)
@@ -708,7 +1152,7 @@ class MainActivity : ComponentActivity() {
                                             UnlockStateStore.clear(this@MainActivity, a.id)
                                             Events.add(this@MainActivity, a.id, "unlock", "dibatalkan")
                                             bulkRunning = false; tick++
-                                            message = "Cek video ${a.label} dibatalkan, hasil tercatat" })
+                                            notice(a, "Cek video dibatalkan, hasil tercatat") })
                                     else DropdownMenuItem(
                                         text = { Text("Cek video") },
                                         onClick = { menuOpen = false
@@ -734,9 +1178,36 @@ class MainActivity : ComponentActivity() {
                                                 Slots.open(this@MainActivity, a,
                                                     refreshAvatar = true) } })
                                     DropdownMenuItem(
+                                        text = { Text(if (a.pinned) "Lepas sematan favorit" else "Sematkan favorit (anti Ditangguhkan)") },
+                                        onClick = { menuOpen = false
+                                            val cap = Slots.maxAlive(
+                                                this@MainActivity, list.size)
+                                            if (!a.pinned && !pinAllowed(
+                                                    list.count { it.pinned },
+                                                    cap, false))
+                                                notice(a, pinCapLabel(
+                                                    list.count { it.pinned },
+                                                    cap) + ". Sematan ditolak.")
+                                            else update(list.map {
+                                                if (it.id == a.id) it.copy(
+                                                    pinned = !it.pinned)
+                                                else it }) })
+                                    DropdownMenuItem(
+                                        text = { Text("Naik") },
+                                        onClick = { menuOpen = false; update(move(list, a, -1)) })
+                                    DropdownMenuItem(
+                                        text = { Text("Turun") },
+                                        onClick = { menuOpen = false; update(move(list, a, 1)) })
+                                    DropdownMenuItem(
+                                        text = { Text("Refresh status") },
+                                        onClick = { menuOpen = false
+                                            if (guard("open-" + a.id)) { view.tick()
+                                                Recent.mark(this@MainActivity, a.id)
+                                                Slots.open(this@MainActivity, a) } })
+                                    DropdownMenuItem(
                                         text = { Text("Atur ⚙") },
                                         onClick = { menuOpen = false
-                                            if (guard("atur-" + a.id)) editing = a })
+                                            if (guard("atur-" + a.id)) { lastDialogAccount = a.id; editing = a } })
                                 }
                             }
                         }
@@ -747,6 +1218,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } }
             }
+            Spacer(Modifier.height(24.dp))
         }
 
         autoConfirm?.let { target ->
@@ -817,6 +1289,8 @@ class MainActivity : ComponentActivity() {
             var newBackup by remember(a.id) { mutableStateOf("") }
             var backupError by remember(a.id) { mutableStateOf(false) }
             var strict by remember(a.id) { mutableStateOf(a.strict) }
+            var confirmDelete by remember(a.id) { mutableStateOf(false) }
+            var confirmProxyOff by remember(a.id) { mutableStateOf(false) }
             val auto = remember(tick) { flag("auto_${a.id}").exists() }
             AlertDialog(onDismissRequest = { editing = null },
                 title = { Text(a.label) },
@@ -825,6 +1299,10 @@ class MainActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                         OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Label") })
                         Text("Proxy saat ini: " + proxySummary(a))
+                        if (confirmProxyOff) Text(
+                            "Konfirmasi: proxy dimatikan, akun jalan tanpa proxy (IP asli). Ketuk Simpan lagi untuk lanjut.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
@@ -856,8 +1334,16 @@ class MainActivity : ComponentActivity() {
                         }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("Pin di atas", Modifier.weight(1f))
-                            Switch(pinned, { pinned = it })
+                            Text("Sematkan favorit (anti Ditangguhkan)", Modifier.weight(1f))
+                            Switch(pinned, { want ->
+                                val cap = Slots.maxAlive(
+                                    this@MainActivity, list.size)
+                                if (want && !a.pinned && !pinAllowed(
+                                        list.count { it.pinned }, cap, false))
+                                    notice(a, pinCapLabel(
+                                        list.count { it.pinned }, cap) +
+                                        ". Sematan ditolak.")
+                                else pinned = want })
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             OutlinedButton({ update(move(list, a, -1)) },
@@ -879,13 +1365,42 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text("Auto-approve akun ini", Modifier.weight(1f))
-                            Switch(auto, { if (it) autoConfirm = a.id else setFlag("auto_${a.id}", false) })
+                            Switch(auto, { if (it) autoConfirm = a.id else setFlag("auto_${a.id}", false) },
+                                Modifier.semantics {
+                                    contentDescription = autoApproveSwitchLabel(auto, a.label)
+                                    stateDescription = if (auto) "menyala" else "mati" })
                         }
-                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Avatars.delete(this@MainActivity, a.id); QuotaCache.delete(this@MainActivity, a.id); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
+                        TextButton({ confirmDelete = true }, Modifier.heightIn(min = 48.dp)) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
+                        if (confirmDelete) AlertDialog(
+                            onDismissRequest = { confirmDelete = false },
+                            title = { Text("Hapus akun ${a.label}?") },
+                            text = { Text("Akun, avatar, dan cache kuota dihapus dari app. Sesi di server tidak dihapus.") },
+                            confirmButton = { TextButton({ confirmDelete = false
+                                topAnchorId = scrollAnchorFallback(
+                                    a.id, list.map { it.id },
+                                    list.filter { it.id != a.id }
+                                        .map { it.id })
+                                Avatars.cancelPending(this@MainActivity, a.id, "hapus-akun")
+                                update(list.filter { it.id != a.id })
+                                flag("cookies_${a.id}").delete()
+                                if (identityChangeInvalidates("hapus-akun")) {
+                                    Avatars.delete(this@MainActivity, a.id)
+                                    QuotaCache.delete(this@MainActivity, a.id)
+                                    flag("webstate_${a.id}").delete()
+                                    flag("webpos_${a.id}").delete()
+                                }
+                                Slots.reset(this@MainActivity, a.id)
+                                setFlag("auto_${a.id}", false); editing = null },
+                                Modifier.heightIn(min = 48.dp)) {
+                                Text("Hapus", color = MaterialTheme.colorScheme.error) } },
+                            dismissButton = { TextButton({ confirmDelete = false },
+                                Modifier.heightIn(min = 48.dp)) { Text("Batal") } })
                     }
                 },
                 confirmButton = {
                     TextButton(save@{
+                        if (newProxy.trim() == "-" && a.type != "none" && !confirmProxyOff) {
+                            confirmProxyOff = true; return@save }
                         val primary = editProxy(a, newProxy)
                         if (primary == null) { proxyError = true; return@save }
                         // Removing the primary also removes the backup.
@@ -897,6 +1412,7 @@ class MainActivity : ComponentActivity() {
                             user = edited.user, pass = edited.pass, path = edited.path, backup = edited.backup, strict = strict, label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
                             quota = quota.trim(), reset = reset.trim()) else it })
                         if (changed) {
+                            Avatars.cancelPending(this@MainActivity, a.id, "ganti-exit")
                             Slots.stop(this@MainActivity, a.id)
                             Events.add(this@MainActivity, a.id, "exit", "belum dicek")
                             Events.add(this@MainActivity, a.id, "status", "Belum dicek")

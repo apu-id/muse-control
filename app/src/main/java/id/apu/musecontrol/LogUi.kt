@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -41,12 +42,15 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val all = remember(version) { AppLog.read(context) }
-    val shown = all.filter { logMatches(it, level, category, account, query, detail) }
-    val names = accounts.associate { it.id to it.label }
+    val shown = all.filter { logMatches(it, level, category, account, query, detail, AppLog.identitySalt(context)) }
+    // Nama lokal saja; log/ekspor bawa hash identitas, bukan id mentah.
+    val names = accounts.flatMap { listOf(it.id to it.label,
+        identityKeyForLog(it.id) to it.label,
+        AppLog.identityKey(context, it.id) to it.label) }.toMap()
     // Exported text uses short ids, because labels may contain e-mail addresses.
     // Ekspor/salin/bagikan: redaksi ulang sebagai lapis kedua.
     fun text(lines: List<LogLine>) = lines.joinToString("\n") {
-        "${it.time} ${it.level} [${it.tag}] ${it.account.take(8)} ${redact(it.message)}"
+        "${it.time} ${it.level} [${it.tag}] ${logAccountDisplay(it.account)} ${redact(it.message)}"
     }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) message = runCatching {
@@ -108,13 +112,13 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             TextButton({ confirm = true }, Modifier.heightIn(min = 48.dp)) { Text("Hapus") }
         }
         AnimatedVisibility(message.isNotEmpty()) {
-            Card(shape = RoundedCornerShape(14.dp),
+            Card(shape = RoundedCornerShape(CardRadius),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                 Text(message, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
         }
-        if (shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+        if (shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius)) {
             Column(Modifier.fillMaxWidth().padding(28.dp),
                 horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                 Text("Belum ada log", fontWeight = FontWeight.SemiBold)
@@ -123,9 +127,13 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(shown.asReversed(), key = { i, it -> i.toString() + it.time + it.account + it.message }) { _, line ->
-                val accent = when (line.level) { "ERROR" -> Color(0xFFFF8A80); "WARN" -> Color(0xFFFFD166);
-                    "INFO" -> Color(0xFF8FE3C0); else -> Color(0xFF9E9AA7) }
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                val dark = isSystemInDarkTheme()
+                val accent = when (line.level) {
+                    "ERROR" -> MaterialTheme.colorScheme.error
+                    "WARN" -> if (dark) Color(0xFFFFD166) else Color(0xFF7A4D00)
+                    "INFO" -> MaterialTheme.colorScheme.tertiary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(Modifier.width(4.dp).heightIn(min = 36.dp).clip(RoundedCornerShape(50)).background(accent))
@@ -135,8 +143,9 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                                 InfoPill(line.level, accent)
                                 Text((if (detail) line.time else line.time.take(16)) +
                                     " · ${line.tag} · " +
-                                    (if (detail) line.account.take(8)
-                                     else names[line.account] ?: line.account.take(8)),
+                                    (if (detail) logAccountDisplay(line.account)
+                                     else names[line.account]
+                                         ?: logAccountDisplay(line.account)),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

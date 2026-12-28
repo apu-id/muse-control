@@ -41,8 +41,11 @@ object Avatars {
         val f = stateFile(context, accountId)
         val state = runCatching { f.readText().trim() }.getOrDefault("")
         if (state !in AVATAR_STATES) return "idle"
-        if (avatarStateTransient(state) &&
-            System.currentTimeMillis() - f.lastModified() > 10_000) {
+        val setElapsed = stateSetElapsed[accountId] ?: 0L
+        val transientAge = if (setElapsed > 0L)
+            android.os.SystemClock.elapsedRealtime() - setElapsed
+        else System.currentTimeMillis() - f.lastModified()
+        if (avatarStateTransient(state) && transientAge > 10_000) {
             val prev = runCatching { prevStateFile(context, accountId).readText().trim() }
                 .getOrDefault("")
             return if (prev in AVATAR_STATES &&
@@ -50,25 +53,188 @@ object Avatars {
         }
         return state
     }
+    private val stateSetElapsed = mutableMapOf<String, Long>()
+    private fun writeAtomic(f: File, text: String) {
+        // Satu transaksi atomik: crash di tengah tidak meninggalkan
+        // generasi/state separuh tertulis yang terbaca valid.
+        val atomic = android.util.AtomicFile(f)
+        var out: java.io.FileOutputStream? = null
+        try {
+            out = atomic.startWrite()
+            out.write(text.toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(out)
+        } catch (e: Exception) {
+            out?.let { atomic.failWrite(it) }
+            throw e
+        }
+    }
     fun setLastState(context: Context, accountId: String, state: String) {
         if (state !in AVATAR_STATES) return
         val current = lastState(context, accountId)
         if (avatarStateTransient(state) && !avatarStateTransient(current))
-            runCatching { prevStateFile(context, accountId).writeText(current) }
-        runCatching { stateFile(context, accountId).writeText(state) }
+            runCatching { writeAtomic(prevStateFile(context, accountId), current) }
+        runCatching { writeAtomic(stateFile(context, accountId), state) }
+        stateSetElapsed[accountId] =
+            android.os.SystemClock.elapsedRealtime()
     }
     // Urutan tampil: state terakhir, lalu idle, lalu file lama tanpa state.
     private fun displayStates(context: Context, accountId: String): List<String?> =
         listOf(lastState(context, accountId), "idle", null).distinct()
 
+    /** Decode terbatas: bounds dulu, sample ke maks 256px. File
+     *  raksasa/format lama tidak meledakkan memori kartu. Panggil
+     *  dari background thread (kartu pakai produceState IO). */
+    // Cache decode budget memori 8MB LRU; generasi per akun buat
+    // batalkan decode/prefetch antre saat logout/hapus/ganti exit.
+    private val decodeCache = object :
+        android.util.LruCache<String, Bitmap>(AVATAR_DECODE_BUDGET_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            bitmapBytes(value.width, value.height).coerceAtLeast(1)
+    }
+    // Akun yang avatarnya sedang tampil di layar/foreground:
+    // frame-nya tidak pernah jadi korban eviksi budget decode.
+    private val visibleAccounts = mutableSetOf<String>()
+    @Volatile private var foregroundAccount: String? = null
+    @Synchronized fun noteVisible(accountId: String, visible: Boolean,
+                                  foreground: Boolean) {
+        if (visible && foreground) {
+            visibleAccounts += accountId
+            foregroundAccount = accountId
+        } else {
+            visibleAccounts -= accountId
+            if (foregroundAccount == accountId) foregroundAccount = null
+        }
+    }
+    private fun keyAccountVisible(key: String): Boolean =
+        synchronized(this) {
+            visibleAccounts.any { key.contains("avatar_${it}_") ||
+                key.contains("avatar_${it}.") } ||
+                foregroundAccount?.let { key.contains("avatar_${it}_") ||
+                    key.contains("avatar_${it}.") } == true
+        }
+    private val generations = mutableMapOf<String, Long>()
+    private fun generationFile(context: Context, accountId: String) =
+        File(context.filesDir, "avatar_$accountId.gen")
+    /** Generasi persisten: process death tidak mengembalikan
+     *  generasi ke 0, respons/decode lama sesudah restart tetap
+     *  ditolak. File .gen sengaja tidak ikut dihapus delete(). */
+    @Synchronized fun generation(accountId: String): Long =
+        generations[accountId] ?: 0L
+    @Synchronized fun generation(context: Context, accountId: String): Long {
+        val stored = runCatching {
+            generationFile(context, accountId).readText().trim()
+                .toLong() }.getOrDefault(0L)
+        val merged = maxOf(generation(accountId), stored)
+        generations[accountId] = merged
+        return merged
+    }
+    @Synchronized fun cancelPending(accountId: String, event: String) {
+        if (!prefetchCancelEvent(event)) return
+        generations[accountId] = generation(accountId) + 1
+        decodeCache.snapshot().keys
+            .filter { it.contains("_${accountId}_") || it.contains("_$accountId.") }
+            .forEach { decodeCache.remove(it) }
+    }
+    @Synchronized fun cancelPending(context: Context, accountId: String,
+                                    event: String) {
+        if (!prefetchCancelEvent(event)) return
+        val next = generation(context, accountId) + 1
+        generations[accountId] = next
+        runCatching { writeAtomic(generationFile(context, accountId),
+            next.toString()) }
+        decodeCache.snapshot().keys
+            .filter { it.contains("_${accountId}_") || it.contains("_$accountId.") }
+            .forEach { decodeCache.remove(it) }
+    }
+    /** Cap disk avatar total: eviksi file avatar tertua sampai di
+     *  bawah budget. File akun+state yang baru disimpan, .gen,
+     *  .state, .animcheck tidak disentuh. */
+    fun trimDiskCache(context: Context, keepAccountId: String,
+                      keepState: String) {
+        runCatching {
+            val keepPrefix = "avatar_${keepAccountId}_$keepState."
+            // Jangan buang yang sedang tampil akun mana pun:
+            // state tampil tiap akun dilindungi dari eviksi LRU.
+            val displayed = context.filesDir.listFiles()
+                ?.filter { it.name.startsWith("avatar_") &&
+                    it.name.endsWith(".state") }
+                ?.mapNotNull { sf ->
+                    val id = sf.name.removePrefix("avatar_")
+                        .removeSuffix(".state")
+                    val st = runCatching { sf.readText().trim() }
+                        .getOrDefault("")
+                    if (st in AVATAR_STATES) "avatar_${id}_$st."
+                    else null }
+                ?: emptyList()
+            val keepPrefixes = displayed + keepPrefix +
+                "avatar_${keepAccountId}."
+            val files = context.filesDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("avatar_") }
+                ?: return
+            var excess = avatarDiskEvictBytes(files.sumOf { it.length() })
+            if (excess <= 0L) return
+            for (f in files.filter {
+                    avatarDiskFileEvictableAny(it.name, keepPrefixes) }
+                .sortedBy { it.lastModified() }) {
+                if (excess <= 0L) break
+                val len = f.length()
+                if (f.delete()) excess -= len
+            }
+        }
+    }
+    fun decodeBounded(f: File, maxSide: Int = 256): Bitmap? {
+        if (!f.isFile || f.length() <= 0 || f.length() > 8_000_000) return null
+        val cacheKey = f.absolutePath + "|" + f.lastModified() +
+            "|" + f.length() + "|" + maxSide
+        decodeCache.get(cacheKey)?.let { return it }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        // File korup: bounds gagal = kosong jujur (inisial tampil),
+        // bukan crash kartu.
+        runCatching { BitmapFactory.decodeFile(f.absolutePath, bounds) }
+            .getOrNull() ?: return null
+        if (!avatarDecodeAllowed(bounds.outWidth, bounds.outHeight)) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = avatarSampleSize(bounds.outWidth, bounds.outHeight, maxSide) }
+        val bmp = runCatching {
+            BitmapFactory.decodeFile(f.absolutePath, opts) }.getOrNull()
+        if (bmp != null) {
+            val addBytes = bitmapBytes(bmp.width, bmp.height)
+            if (!avatarCacheFits(decodeCache.size(), addBytes)) {
+                // Buat ruang: eviksi frame paling lama tidak
+                // terlihat dulu (snapshot LRU -> MRU), frame
+                // tampil/foreground dilewati. Masih tidak muat =
+                // bitmap dipakai tanpa masuk cache, bukan OOM.
+                val keys = decodeCache.snapshot().keys.toList()
+                val visible = keys.filter { keyAccountVisible(it) }.toSet()
+                for (victim in frameEvictOrder(keys, visible, null)) {
+                    if (avatarCacheFits(decodeCache.size(), addBytes))
+                        break
+                    decodeCache.remove(victim)
+                }
+            }
+            if (avatarCacheFits(decodeCache.size(), addBytes))
+                decodeCache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
     fun load(context: Context, accountId: String): Bitmap? {
+        if (!safeAccountKey(accountId)) return null
+        val gen = generation(context, accountId)
         for (state in displayStates(context, accountId)) {
-            val f = file(context, accountId, state)
-            if (f.isFile && f.length() > 0)
-                runCatching { BitmapFactory.decodeFile(f.absolutePath) }
-                    .getOrNull()?.let { return it }
+            val bmp = decodeBounded(file(context, accountId, state))
+            // Respons/decode generasi lama tidak menimpa identitas baru.
+            if (generation(context, accountId) != gen) return null
+            bmp?.let { return it }
         }
         return null
+    }
+    /** Umur file avatar tampil (state terakhir/idle/lama), 0 = tidak ada. */
+    fun cacheCheckedAt(context: Context, accountId: String): Long {
+        if (!safeAccountKey(accountId)) return 0L
+        return displayStates(context, accountId)
+            .map { file(context, accountId, it) }
+            .firstOrNull { it.isFile && it.length() > 0 }
+            ?.lastModified() ?: 0L
     }
 
     fun recentlyChecked(context: Context, accountId: String): Boolean {
@@ -115,7 +281,14 @@ object Avatars {
                 (d as? AnimatedImageDrawable)?.apply {
                     repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
                 }
-            }.getOrNull()?.let { return it }
+            }.getOrNull()?.let { anim ->
+                // Frame animasi masuk budget decode yang sama:
+                // frame raksasa tidak dimuat, poster statis/inisial
+                // yang tampil (jujur, bukan OOM diam-diam).
+                if (avatarFrameFits(decodeCache.size().toLong(),
+                        anim.intrinsicWidth, anim.intrinsicHeight))
+                    return anim
+            }
         }
         return null
     }
@@ -190,6 +363,7 @@ object Avatars {
 
     fun saveBytes(context: Context, accountId: String, bytes: ByteArray,
                   state: String = "idle"): Boolean {
+        if (!safeAccountKey(accountId)) return false
         if (state !in AVATAR_STATES) return false
         if (bytes.isEmpty() || bytes.size > 4_000_000) return false
         val format = formatOf(bytes)
@@ -266,10 +440,13 @@ object Avatars {
         setLastState(context, accountId, state)
         AppLog.add(context, "DEBUG", "avatar", accountId,
             "avatar format $format state $state tersimpan")
+        if (ok) trimDiskCache(context, accountId, state)
         return ok
     }
 
     fun delete(context: Context, accountId: String) {
+        if (!safeAccountKey(accountId)) return
+        cancelPending(context, accountId, "hapus-akun")
         (AVATAR_STATES + listOf<String?>(null)).forEach { state ->
             originalFiles(context, accountId, state).forEach { it.delete() }
             if (state != null) srcHashFile(context, accountId, state).delete()

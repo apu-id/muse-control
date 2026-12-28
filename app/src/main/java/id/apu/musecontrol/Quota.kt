@@ -19,6 +19,7 @@ data class QuotaInfo(
     val tier: String = "",
     val checkedAt: Long = 0L,
     val additional: String = "",
+    val checkedElapsed: Long = 0L,
 ) {
     val percentLeft: Int get() = (100 - percentUsed).coerceIn(0, 100)
     /** Satu baris ringkas buat kartu padat; label() penuh tetap ada
@@ -35,40 +36,87 @@ data class QuotaInfo(
             reset.takeIf { it.isNotEmpty() }?.let { "reset ${normalizeQuotaReset(it)}" },
             additional.takeIf { it.isNotEmpty() },
             tier.takeIf { it.isNotEmpty() }?.let { "paket ${normalizeQuotaTier(it)}" },
-            time.takeIf { it.isNotEmpty() }?.let { "dicek $it" },
+            time.takeIf { it.isNotEmpty() }?.let { "dicek $it (" +
+                cacheAgeLabel("quota", checkedAt,
+                    System.currentTimeMillis()) + ")" },
         ).joinToString(" · ")
     }
 }
 
 object QuotaCache {
-    private fun safe(id: String) = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
-    private fun file(c: Context, id: String) = File(c.filesDir, "quota_${safe(id)}")
-    private fun statusFile(c: Context, id: String) = File(c.filesDir, "quota_status_${safe(id)}")
+    // Kunci file = hash identitas akun utuh: id yang beda tanda baca
+    // tidak bisa ketukar cache (dulu safe() membuang karakter).
+    // File lama quota_<id> tetap dibaca sebagai migrasi, simpan baru
+    // selalu kunci hash.
+    private fun key(id: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
+            .take(32)
+    private fun file(c: Context, id: String) = File(c.filesDir, "quota_${key(id)}")
+    private fun legacyFile(c: Context, id: String) =
+        File(c.filesDir, "quota_${id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }}")
+    private fun statusFile(c: Context, id: String) = File(c.filesDir, "quota_status_${key(id)}")
+    private fun legacyStatusFile(c: Context, id: String) =
+        File(c.filesDir, "quota_status_${id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }}")
 
     fun save(c: Context, id: String, q: QuotaInfo) {
         runCatching {
             file(c, id).writeText(listOf(
                 q.percentUsed.toString(), q.reset.replace("\n", " "),
                 q.tier.replace("\n", " "), q.checkedAt.toString(),
-                q.additional.replace("\n", " ")).joinToString("\n"))
+                q.additional.replace("\n", " "),
+                // Elapsed hanya dicap kalau wall masih segar;
+                // kuota impor lama tidak jadi segar palsu.
+                (if (q.checkedElapsed > 0) q.checkedElapsed
+                 else if (kotlin.math.abs(System.currentTimeMillis() -
+                         q.checkedAt) < 300_000L)
+                     android.os.SystemClock.elapsedRealtime()
+                 else 0L)
+                    .toString()).joinToString("\n"))
             statusFile(c, id).delete()
         }
     }
-    fun load(c: Context, id: String): QuotaInfo? = runCatching {
-        val v = file(c, id).readLines()
-        QuotaInfo(v[0].toInt().coerceIn(0, 100), v.getOrElse(1) { "" },
-            v.getOrElse(2) { "" }, v.getOrElse(3) { "0" }.toLong(),
-            v.getOrElse(4) { "" })
-    }.getOrNull()
-    fun saveReason(c: Context, id: String, reason: String) {
-        runCatching { statusFile(c, id).writeText(
-            reason.filter { it.isLetterOrDigit() || it == '-' }.take(40)) }
+    fun load(c: Context, id: String): QuotaInfo? {
+        if (!safeAccountKey(id)) return null
+        val f = file(c, id).takeIf { it.isFile } ?: legacyFile(c, id)
+        return runCatching {
+            val v = f.readLines()
+            // Format lama baris kurang / checkedAt rusak: migrasi
+            // toleran, umur tidak diketahui bukan crash/angka karangan.
+            QuotaInfo(v[0].trim().toInt().coerceIn(0, 100),
+                v.getOrElse(1) { "" }, v.getOrElse(2) { "" },
+                quotaLegacyCheckedAt(v.getOrNull(3)),
+                v.getOrElse(4) { "" },
+                v.getOrNull(5)?.trim()?.toLongOrNull()
+                    ?.takeIf { it > 0 } ?: 0L)
+        }.getOrNull()
     }
-    fun reason(c: Context, id: String): String =
-        runCatching { statusFile(c, id).readText().trim() }.getOrDefault("")
-            .ifEmpty { "belum-buka-usage" }
+    fun saveReason(c: Context, id: String, reason: String) {
+        // Kegagalan ter-cache TTL pendek (baris 2 = waktu simpan):
+        // alasan lama tidak nempel sesudah keadaan berubah.
+        runCatching { statusFile(c, id).writeText(
+            reason.filter { it.isLetterOrDigit() || it == '-' }.take(40) +
+                "\n" + System.currentTimeMillis() + "\n" +
+                android.os.SystemClock.elapsedRealtime()) }
+    }
+    fun reason(c: Context, id: String): String {
+        val f = statusFile(c, id).takeIf { it.isFile } ?: legacyStatusFile(c, id)
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        val code = lines.getOrNull(0)?.trim().orEmpty()
+        if (code.isEmpty()) return "belum-buka-usage"
+        // Format lama tanpa timestamp: umur dari mtime file.
+        val savedAt = lines.getOrNull(1)?.trim()?.toLongOrNull()
+            ?: runCatching { f.lastModified() }.getOrDefault(0L)
+        val savedElapsed = lines.getOrNull(2)?.trim()?.toLongOrNull()
+            ?: 0L
+        return if (failureCacheFreshMonotonic(savedAt,
+                System.currentTimeMillis(), savedElapsed,
+                android.os.SystemClock.elapsedRealtime()))
+            code else "belum-buka-usage"
+    }
     fun delete(c: Context, id: String) {
-        runCatching { file(c, id).delete(); statusFile(c, id).delete() }
+        runCatching { file(c, id).delete(); statusFile(c, id).delete()
+            legacyFile(c, id).delete(); legacyStatusFile(c, id).delete() }
     }
 }
 

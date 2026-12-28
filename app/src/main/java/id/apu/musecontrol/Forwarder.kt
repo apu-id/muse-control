@@ -18,13 +18,16 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
     val onBackup: Boolean get() = failover.active == 1
     @Volatile var blocked = false
         private set
+    /** Background: dial/reconnect baru ditahan (hemat baterai/data),
+     *  socket hidup tidak diputus; resume eksplisit membuka lagi. */
+    @Volatile var backgroundPaused = false
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
 
     /** Probe sehat = tunnel benar-benar meneruskan DAN data balik terbaca:
      *  kirim HTTP GET polos ke ipinfo.io:80 lewat proxy, baca baris status
      *  respons. Dial saja tidak cukup (upstream mati di belakang WS yang
      *  hidup bisa terlihat sehat). Tanpa ubah protokol WsTunnel. Blocking. */
-    fun healthy(): Boolean = probe(proxies[failover.active])
+    fun healthy(): Boolean = !backgroundPaused && probe(proxies[failover.active])
 
     private fun probe(p: ProxySpec): Boolean = runCatching {
         dial(p, "ipinfo.io", 80).use { s ->
@@ -66,6 +69,8 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         sockets.add(client)
         try {
             require(!blocked)
+            require(backgroundDialAllowed(!backgroundPaused, false, false)) {
+                "background: dial ditahan sampai resume" }
             val head = readHead(client.getInputStream()).substringBefore("\r\n").split(" ")
             // Plain HTTP is refused; only HTTPS tunnels are allowed.
             require(head[0] == "CONNECT")
