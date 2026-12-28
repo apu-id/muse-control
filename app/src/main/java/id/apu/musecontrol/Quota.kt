@@ -23,11 +23,10 @@ data class QuotaInfo(
     val percentLeft: Int get() = (100 - percentUsed).coerceIn(0, 100)
     /** Satu baris ringkas buat kartu padat; label() penuh tetap ada
      *  di semantics/detail, tidak ada info yang dibuang diam-diam. */
-    fun shortLabel(): String = listOfNotNull(
-        "Kuota sisa $percentLeft%",
-        reset.takeIf { it.isNotEmpty() }?.let { "reset ${normalizeQuotaReset(it)}" },
-        additional.takeIf { it.isNotEmpty() }?.let { "+token" },
-    ).joinToString(" · ")
+    // Kartu sempit: persen saja yang wajib muat, reset/token penuh
+    // tetap di label()/semantics. "Kuota sisa 81% · reset..." kepotong
+    // ellipsis di screenshot 0.7.0.0.5, persennya yang hilang.
+    fun shortLabel(): String = "Kuota $percentLeft%"
     fun label(): String {
         val time = if (checkedAt > 0)
             SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(checkedAt)) else ""

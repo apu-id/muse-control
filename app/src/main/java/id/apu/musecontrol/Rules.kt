@@ -177,6 +177,80 @@ fun avatarRetryDelayMs(consecutiveSameFail: Int): Long = when {
     consecutiveSameFail == 2 -> 45_000L
     else -> -1L // berhenti ronde ini
 }
+/** Baris exit+kuota kartu ringkas, persen wajib muat. Exit stale akun
+ *  Offline dilabeli Terakhir, bukan tampil kayak aktif. Murni buat test. */
+fun cardExitQuotaLine(exit: String?, status: String?, quotaShort: String,
+                      noProxy: Boolean = false): String {
+    val exitShort = when {
+        noProxy -> "Tanpa proxy"
+        exit.isNullOrBlank() || exit == "belum dicek" -> "Exit —"
+        else -> exit.replace(" / ", " ").trim()
+    }
+    val prefix = if (status == "Mati" && !noProxy &&
+        !exit.isNullOrBlank() && exit != "belum dicek") "Terakhir " else ""
+    return "$prefix$exitShort · $quotaShort"
+}
+/** Hasil cek video versi kartu: pendek, detail penuh di semantics. */
+fun unlockCardLabel(code: String): String? = when (code) {
+    "bisa" -> "Video bisa"
+    "locked-403" -> "Video locked"
+    "jalan" -> "Cek video…"
+    else -> null
+}
+/** State resmi avatar Muse (7, persis): idle, connecting, waking,
+ *  working, waiting_for_subagents, making_something, milestone_level_up.
+ *  Klasifikasi dari src/alt/class/title kandidat DOM. Semua 7 state
+ *  ikut sinkron tampil, termasuk waking. Murni buat test, JS mirror. */
+val AVATAR_STATES = listOf("idle", "connecting", "waking", "working",
+    "waiting_for_subagents", "making_something", "milestone_level_up")
+fun avatarStateOf(text: String): String? {
+    val s = text.lowercase()
+    return when {
+        Regex("waking|wake[-_ ]?up").containsMatchIn(s) -> "waking"
+        Regex("milestone[-_ ]?level[-_ ]?up|milestone").containsMatchIn(s) ->
+            "milestone_level_up"
+        Regex("waiting[-_ ]?for[-_ ]?subagents|waiting[-_ ]?subagents")
+            .containsMatchIn(s) -> "waiting_for_subagents"
+        Regex("making[-_ ]?something").containsMatchIn(s) -> "making_something"
+        Regex("working").containsMatchIn(s) -> "working"
+        Regex("connecting").containsMatchIn(s) -> "connecting"
+        Regex("idle|resting|standby").containsMatchIn(s) -> "idle"
+        else -> null
+    }
+}
+fun avatarCandidateKind(text: String): String = avatarStateOf(text) ?: "biasa"
+/** Label kartu ringkas: idle tanpa label, 6 state lain berlabel. */
+fun avatarStateLabel(state: String?): String? = when (state) {
+    "working" -> "working"
+    "making_something" -> "making"
+    "waiting_for_subagents" -> "waiting"
+    "connecting" -> "connecting"
+    "waking" -> "waking"
+    "milestone_level_up" -> "milestone"
+    else -> null
+}
+/** waking/connecting/milestone sesaat: tampil sebentar lalu balik state stabil
+ *  sebelumnya kalau tidak ada deteksi baru. */
+fun avatarStateTransient(state: String?): Boolean =
+    state == "waking" || state == "connecting" ||
+        state == "milestone_level_up"
+/** Keputusan sinkron state: lewati (invalid), sama (tidak ada
+ *  perubahan, jangan capture/log), ganti-cache (state berubah tapi file
+ *  state itu sudah ada + hash sama, cukup ganti penunjuk), simpan
+ *  (capture kandidat state itu). Murni buat test. */
+fun avatarStateDecision(lastState: String?, detected: String?,
+                        hasStateCache: Boolean, hashSame: Boolean,
+                        forceRefresh: Boolean): String = when {
+    detected == null || detected !in AVATAR_STATES -> "lewati"
+    forceRefresh -> "simpan"
+    detected == lastState && hasStateCache && hashSame -> "sama"
+    detected != lastState && hasStateCache && hashSame -> "ganti-cache"
+    else -> "simpan"
+}
+/** Probe state berkala terbatas selama slot terbuka: tiap 15 dtk,
+ *  maks 40x (~10 menit), sesudah itu berhenti sampai slot dibuka ulang. */
+fun avatarProbeAllowed(probes: Int, lastProbeAt: Long, now: Long): Boolean =
+    probes < 40 && now - lastProbeAt >= 15_000L
 fun avatarFailKey(code: String): String = when {
     code.startsWith("host-salah") -> "host-salah"
     code.startsWith("kandidat-0") || code.contains("tidak-ada-kandidat") -> "kandidat-0"

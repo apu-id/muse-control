@@ -607,11 +607,15 @@ class MainActivity : ComponentActivity() {
                 val quotaReason = remember(a.id, tick) {
                     QuotaCache.reason(this@MainActivity, a.id) }
                 val cekRunning = unlockLast?.get(3) == "jalan" || a.id in queueIds
+                // Label state avatar terakhir (working/making/waiting/
+                // connecting/milestone); idle tanpa label.
+                val avatarState = remember(a.id, tick) {
+                    Avatars.lastState(this@MainActivity, a.id) }
+                val avatarStateText = avatarStateLabel(avatarState)
                 val quotaLine = when {
                     quotaInfo != null -> quotaInfo.shortLabel()
-                    manualPct != null -> "Kuota manual sisa ${100 - manualPct}%" +
-                        (if (due) " · reset lewat" else "")
-                    else -> "Kuota belum terbaca"
+                    manualPct != null -> "Kuota ${100 - manualPct}%"
+                    else -> "Kuota —"
                 }
                 val quotaFull = when {
                     quotaInfo != null -> quotaInfo.label()
@@ -623,7 +627,11 @@ class MainActivity : ComponentActivity() {
                     .semantics { contentDescription = "Akun ${a.label}, status " +
                         statusLabel(status?.get(3)) +
                         (status?.get(0)?.let { " jam $it" } ?: "") +
-                        ", exit ${exit?.get(3) ?: "belum dicek"}, $quotaFull" +
+                        (if (a.id == activeId) ", sedang dipakai" else "") +
+                        (avatarStateText?.let { ", avatar $it" } ?: "") +
+                        ", exit ${exit?.get(3) ?: "belum dicek"}" +
+                        (if (status?.get(3) == "Mati") " (terakhir)" else "") +
+                        ", $quotaFull" +
                         (unlockLast?.let { ", " + unlockLabel(it[3]) + " " + it[0] } ?: "") },
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -651,24 +659,33 @@ class MainActivity : ComponentActivity() {
                                 Text(buildAnnotatedString {
                                     append(listOfNotNull(a.label,
                                         if (a.pinned) "📌" else null,
-                                        if (a.id == activeId) "· dipakai" else null
+                                        // "dipakai" bikin jam kepotong ellipsis
+                                        // (screenshot muse0): penanda cukup
+                                        // border aksen + semantics di bawah.
+                                        if (a.id == activeId) "▶" else null
                                     ).joinToString(" ") + " · ")
                                     withStyle(SpanStyle(color = statusColor(status?.get(3)))) {
                                         append(statusLabel(status?.get(3)) +
                                             (status?.get(0)?.takeLast(5)?.let { " · $it" } ?: ""))
                                     }
+                                    if (avatarStateText != null) append(" · $avatarStateText")
                                 },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
-                                Text((if (a.type == "none") "Tanpa proxy"
-                                        else "Exit " + (exit?.get(3) ?: "belum dicek")) +
-                                    " · " + quotaLine +
-                                    (unlockLast?.let { " · " + unlockLabel(it[3]) } ?: ""),
+                                Text(cardExitQuotaLine(exit?.get(3), status?.get(3),
+                                        quotaLine, noProxy = a.type == "none") +
+                                    (unlockLast?.let { unlockCardLabel(it[3]) }
+                                        ?.let { " · $it" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    color = if (cardError || due) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    // Offline: baris exit stale abu, bukan merah aktif.
+                                    color = when {
+                                        status?.get(3) == "Mati" ->
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                        cardError || due -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    })
                             }
                             Button({ if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
                                 Slots.open(this@MainActivity, a) } },
@@ -709,6 +726,13 @@ class MainActivity : ComponentActivity() {
                                             if (guard("usage-" + a.id)) { view.tick()
                                                 Recent.mark(this@MainActivity, a.id)
                                                 Slots.open(this@MainActivity, a, usage = true) } })
+                                    DropdownMenuItem(
+                                        text = { Text("Refresh avatar") },
+                                        onClick = { menuOpen = false
+                                            if (guard("avatar-" + a.id)) { view.tick()
+                                                Recent.mark(this@MainActivity, a.id)
+                                                Slots.open(this@MainActivity, a,
+                                                    refreshAvatar = true) } })
                                     DropdownMenuItem(
                                         text = { Text("Atur ⚙") },
                                         onClick = { menuOpen = false

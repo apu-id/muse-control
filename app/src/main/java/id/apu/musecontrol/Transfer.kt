@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
 /**
  * Ekspor/impor terenkripsi passphrase (Vault). Format 2 membawa, selain
@@ -38,9 +37,10 @@ object Transfer {
             if (reason != "belum-buka-usage") e.put("quotaReason", reason)
             events.lastOrNull { it[1] == a.id && it[2] == "unlock" && unlockCodeAllowed(it[3]) }
                 ?.let { e.put("unlock", JSONObject().put("code", it[3]).put("at", it[0])) }
-            avatarFile(c, a.id)?.let { f ->
+            Avatars.currentFile(c, a.id)?.let { f ->
                 if (f.length() in 1..4_000_000) e.put("avatar", JSONObject()
                     .put("ext", f.extension.lowercase())
+                    .put("state", Avatars.lastState(c, a.id))
                     .put("b64", Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)))
             }
             if (e.length() > 0) extras.put(a.id, e)
@@ -49,10 +49,6 @@ object Transfer {
             .put("accounts", JSONArray(accounts.map { it.json() }))
             .put("extras", extras).toString().toByteArray()
     }
-
-    private fun avatarFile(c: Context, id: String): File? =
-        AVATAR_EXTS.map { File(c.filesDir, "avatar_$id.$it") }
-            .firstOrNull { it.isFile && it.length() > 0 }
 
     data class Parsed(val accounts: List<Account>, val extras: JSONObject?)
 
@@ -103,8 +99,10 @@ object Transfer {
                 }.getOrNull()
                 // saveBytes memvalidasi magic bytes + ukuran dan menolak
                 // downgrade format bergerak yang sudah ada.
+                val state = av.optString("state", "idle")
+                    .takeIf { it in AVATAR_STATES } ?: "idle"
                 if (avatarExtAllowed(ext) && bytes != null && bytes.size in 1..4_000_000 &&
-                    Avatars.saveBytes(c, a.id, bytes)) avatar++
+                    Avatars.saveBytes(c, a.id, bytes, state)) avatar++
             }
         }
         val parts = listOfNotNull(

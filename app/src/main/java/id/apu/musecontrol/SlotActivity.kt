@@ -129,52 +129,69 @@ open class SlotActivity : Activity() {
     private var avatarFailKey = ""
     private var avatarFailStreak = 0
     private var avatarStopped = false
+    private var avatarForceRefresh = false
+    private var avatarProbes = 0
+    private var lastAvatarProbeAt = 0L
+    private var lastAvatarJsCode = ""
+    private var avatarPendingPrevState = ""
 
     private val avatarRetry = object : Runnable {
         override fun run() {
             val w = web ?: return
             if (avatarStopped) return
-            if (Avatars.recentlyChecked(applicationContext, accountId)) { avatarTries = 0; return }
             captureAvatar(w)
         }
     }
 
     private fun captureAvatar(w: WebView) {
         val now = System.currentTimeMillis()
-        if (Avatars.recentlyChecked(applicationContext, accountId) && now - lastAvatarAt < 3_600_000) return
         lastHost = Uri.parse(w.url ?: "").host?.lowercase() ?: lastHost
         if (!onMuse(w.url)) return
-        // Ronde baru sesudah jeda: avatar SPA bisa baru render belakangan
-        // (kasus kandidat-0-dari-0), tanpa navigasi/scroll paksa chat user.
-        if (avatarTries >= 20) {
+        // Sinkron state: belum ada avatar/refresh eksplisit = capture;
+        // selain itu probe state ringan berkala terbatas selama slot
+        // terbuka (15 dtk, maks 40x). State sama tidak capture/log.
+        val hasCache = Avatars.hasValid(applicationContext, accountId)
+        val probe = hasCache && !avatarForceRefresh
+        if (probe && !avatarProbeAllowed(avatarProbes, lastAvatarProbeAt, now)) return
+        if (!probe && !avatarForceRefresh &&
+            Avatars.recentlyChecked(applicationContext, accountId) &&
+            now - lastAvatarAt < 3_600_000) return
+        if (!probe && avatarTries >= 20) {
             if (now - lastAvatarAt < 120_000) return
             avatarTries = 0
             AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar retry ronde baru")
         }
-        if (now - lastAvatarAt < 8_000) {
+        val minGap = 8_000L
+        if (!probe && now - lastAvatarAt < minGap) {
             handler.removeCallbacks(avatarRetry)
-            handler.postDelayed(avatarRetry, 8_000 - (now - lastAvatarAt))
+            handler.postDelayed(avatarRetry, minGap - (now - lastAvatarAt))
             return
         }
         lastAvatarAt = now
-        avatarTries++
-        // Log dulu sebelum evaluate: kalau sesudah ini tidak ada baris avatar js/bridge,
-        // berarti evaluate sendiri yang tidak jalan.
-        AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar capture mulai percobaan $avatarTries")
+        if (probe) { avatarProbes++; lastAvatarProbeAt = now } else avatarTries++
+        if (!probe) AppLog.add(applicationContext, "DEBUG", "avatar", accountId,
+            "avatar capture mulai percobaan $avatarTries")
         runCatching {
-            w.evaluateJavascript(AVATAR_JS) { result ->
+            w.evaluateJavascript("window.__mcAvatarMode=" +
+                (if (probe) 1 else if (avatarForceRefresh) 2 else 0) +
+                ";" + AVATAR_JS) { result ->
                 val code = (result ?: "null").trim('"')
-                    .replace(Regex("[^A-Za-z0-9.-]"), "").take(60).ifEmpty { "kosong" }
-                AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar js: $code")
+                    .replace(Regex("[^A-Za-z0-9._-]"), "").take(70).ifEmpty { "kosong" }
+                // Probe berkala: log kode hanya saat berubah, anti spam.
+                if (code != lastAvatarJsCode) {
+                    lastAvatarJsCode = code
+                    AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar js: $code")
+                }
             }
         }.onFailure {
             AppLog.add(applicationContext, "WARN", "avatar", accountId,
                 "avatar gagal: evaluate-" + it.javaClass.simpleName)
         }
-        // Jadwal berikutnya diatur bridge fail/save; default backoff streak.
-        handler.removeCallbacks(avatarRetry)
-        val delay = avatarRetryDelayMs(avatarFailStreak)
-        if (delay > 0) handler.postDelayed(avatarRetry, delay)
+        if (!probe) {
+            handler.removeCallbacks(avatarRetry)
+            val delay = avatarRetryDelayMs(avatarFailStreak)
+            if (delay > 0) handler.postDelayed(avatarRetry, delay)
+        }
     }
 
     private var lastQuotaAt = 0L
@@ -269,6 +286,34 @@ open class SlotActivity : Activity() {
                 AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar bridge ok")
         }
 
+        @JavascriptInterface fun shouldSaveState(state: String, hash: String): Boolean {
+            val cleanState = state.filter { it.isLetter() || it == '_' }.take(32)
+            val clean = hash.filter { it.isLetterOrDigit() }.take(32)
+            val last = Avatars.lastState(applicationContext, accountId)
+            val decision = avatarStateDecision(last, cleanState,
+                Avatars.hasStateCache(applicationContext, accountId, cleanState),
+                clean.isNotEmpty() &&
+                    clean == Avatars.srcHash(applicationContext, accountId, cleanState),
+                avatarForceRefresh)
+            return when (decision) {
+                "simpan" -> {
+                    avatarPendingPrevState = last
+                    Avatars.pendingState(accountId, cleanState)
+                    Avatars.pendingSrcHash(accountId, clean)
+                    true
+                }
+                "ganti-cache" -> {
+                    // State berubah, file state itu sudah ada: ganti
+                    // penunjuk saja, tanpa capture ulang.
+                    Avatars.setLastState(applicationContext, accountId, cleanState)
+                    AppLog.add(applicationContext, "INFO", "avatar", accountId,
+                        "avatar-state-$cleanState")
+                    false
+                }
+                else -> false // sama/lewati: diam, anti spam
+            }
+        }
+
         @JavascriptInterface fun fail(code: String) {
             runCatching {
                 if (!onMuseCached()) return
@@ -292,8 +337,12 @@ open class SlotActivity : Activity() {
         @JavascriptInterface fun saveData(dataUrl: String) {
             runCatching {
                 if (!onMuseCached()) return
-                if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl)) {
+                val state = Avatars.pendingStateOf(accountId)
+                if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl, state)) {
                     avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
+                    avatarForceRefresh = false
+                    if (state != avatarPendingPrevState) AppLog.add(
+                        applicationContext, "INFO", "avatar", accountId, "avatar-state-$state")
                     AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
                 } else AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: data")
             }.onFailure {
@@ -325,10 +374,15 @@ open class SlotActivity : Activity() {
                         CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
                         conn.getInputStream().use { input ->
                             val bytes = input.readBytes()
-                            Avatars.saveBytes(applicationContext, accountId, bytes)
+                            Avatars.saveBytes(applicationContext, accountId, bytes,
+                                Avatars.pendingStateOf(accountId))
                         }
                     }.getOrDefault(false)
-                    if (ok) { avatarTries = 0; avatarFailStreak = 0; avatarFailKey = "" }
+                    if (ok) { avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
+                        val state = Avatars.lastState(applicationContext, accountId)
+                        if (state != avatarPendingPrevState) AppLog.add(
+                            applicationContext, "INFO", "avatar", accountId,
+                            "avatar-state-$state") }
                     AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
                 }
             }.onFailure {
@@ -483,6 +537,7 @@ open class SlotActivity : Activity() {
         if (a == null) { finish(); return }
         unlockMode = intent.getBooleanExtra("unlock", false)
         usageMode = intent.getBooleanExtra("usage", false)
+        avatarForceRefresh = intent.getBooleanExtra("refreshAvatar", false)
         accountId = a.id
         accountLabel = a.label
         setTaskTitle(a.label)
@@ -779,6 +834,11 @@ open class SlotActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra("usage", false)) { usageMode = true; startUsageNav() }
+        if (intent.getBooleanExtra("refreshAvatar", false)) {
+            avatarForceRefresh = true; avatarStopped = false
+            avatarProbes = 0; lastAvatarProbeAt = 0L
+            web?.let { captureAvatar(it) }
+        }
         if (intent.getBooleanExtra("unlock", false) && unlockPhase == 0 && !unlockFinalDone) {
             unlockMode = true; unlockStart()
         }
@@ -789,8 +849,7 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(approve); handler.postDelayed(approve, 5000)
         handler.removeCallbacks(health); if (healthWanted()) handler.post(health)
         handler.removeCallbacks(avatarRetry)
-        if (!Avatars.recentlyChecked(applicationContext, accountId))
-            handler.postDelayed(avatarRetry, 3000)
+        handler.postDelayed(avatarRetry, 3000)
         if (usageMode) startUsageNav()
         if (unlockPhase != 0) {
             // Deadline dicek duluan saat resume; lewat = hasil final, bukan gantung.
