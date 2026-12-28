@@ -29,3 +29,9 @@
 - [ ] Salin, Bagikan, Ekspor menghasilkan isi yang sama dengan filter.
 - [ ] Hapus per akun tidak menghapus log akun lain.
 - [ ] Periksa file ekspor: tidak ada password, cookie, token, OTP, atau URL lengkap.
+
+## 0.5.4
+- [ ] Ganti proxy MUSE-1 (port sama benar), buka: tetap login, exit JP.
+- [ ] Isi port salah, buka (juga lewat Recents): halaman tidak dimuat. Kembalikan port benar: tetap login.
+- [ ] Halaman login dan halaman OTP: status "Mati", bukan "Hidup".
+- [ ] Setelah login: status berubah jadi "Hidup" dalam sekitar 10 detik.

@@ -45,3 +45,6 @@ APK baru tidak bisa menimpa yang lama. **Ekspor dulu sebelum uninstall.**
 ## Keamanan
 Jangan commit password, cookie, token, atau kredensial proxy ke repo ini.
 Log aplikasi meredaksi rahasia, tapi periksa file ekspor log sebelum membagikannya.
+
+## Edit proxy
+Atur > isi "Proxy baru" > Simpan. Kosong = tetap, "-" = tanpa proxy. Akun dan sesi login tidak dihapus; halaman akun dimulai ulang saat dibuka lagi.
