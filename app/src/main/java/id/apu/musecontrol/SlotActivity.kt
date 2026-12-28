@@ -636,12 +636,12 @@ open class SlotActivity : Activity() {
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
         AppLog.add(this, "DEBUG", "slot", a.id, "proses slot siap")
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
-            setBackgroundColor(materialYouColor(this, "background")) }
+            setBackgroundColor(materialYouColor(this@SlotActivity, "background")) }
         status = TextView(this).apply { text = a.label
             contentDescription = "Akun ${a.label}"
             accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(16, 12, 16, 12)
-            setTextColor(materialYouColor(this, "onSurface")); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(materialYouColor(this@SlotActivity, "onSurface")); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(8, 4, 8, 4)
             setBackgroundColor(materialYouColor(this@SlotActivity, "surface")) }
@@ -904,13 +904,13 @@ open class SlotActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = android.view.Gravity.CENTER
                 setPadding((24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt())
-                setBackgroundColor(materialYouColor(this, "background"))
+                setBackgroundColor(materialYouColor(this@SlotActivity, "background"))
             }
             box.addView(ProgressBar(this))
             loadingText = TextView(this).apply {
                 accessibilityLiveRegion =
                     android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
-                setTextColor(materialYouColor(this, "onSurface")); textSize = 15f
+                setTextColor(materialYouColor(this@SlotActivity, "onSurface")); textSize = 15f
                 gravity = android.view.Gravity.CENTER
                 setPadding(0, (16 * d).toInt(), 0, 0)
             }

@@ -925,23 +925,23 @@ class MainActivity : ComponentActivity() {
                             else shown.size) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!searchOpen) Chip("🔍", query.isNotEmpty()) { searchOpen = true }
+                    if (!searchOpen) McChip("🔍", query.isNotEmpty()) { searchOpen = true }
                     listOf("Semua", "Utama", "Farm", "Bebas").forEach { g ->
                         val n = if (g == "Semua") list.size else list.count { it.group == g }
-                        Chip("G·$g $n", filter == g) { filter = g }
+                        McChip("G·$g $n", filter == g) { filter = g }
                     }
                     Text("│", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Chip("S·Semua ${list.size}", statusFilter == null) { statusFilter = null }
+                    McChip("S·Semua ${list.size}", statusFilter == null) { statusFilter = null }
                     listOf("Hidup", "Mati", "Captcha", "Belum dicek").forEach { st ->
                         val n = list.count {
                             if (st == "Belum dicek")
                                 statuses[it.id] !in listOf("Hidup", "Mati", "Captcha")
                             else statuses[it.id] == st }
-                        Chip("S·${statusLabel(st)} $n", statusFilter == st) {
+                        McChip("S·${statusLabel(st)} $n", statusFilter == st) {
                             view.tick(); statusFilter = if (statusFilter == st) null else st
                         }
                     }
-                    Chip("Terakhir", byRecent) { view.tick(); byRecent = !byRecent }
+                    McChip("Terakhir", byRecent) { view.tick(); byRecent = !byRecent }
                 }
             }
 
@@ -1329,7 +1329,7 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             listOf("Utama", "Farm", "Bebas").forEach { g ->
-                                Chip(g, group == g) { group = g }
+                                McChip(g, group == g) { group = g }
                             }
                         }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
