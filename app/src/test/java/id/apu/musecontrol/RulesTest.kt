@@ -450,8 +450,11 @@ class RulesTest {
             slotEvictIds(listOf("a", "b", "c"), "c", max = 1))
         assertEquals(emptyList<String>(),
             slotEvictIds(listOf("a", "b"), "b"))
-        // Cek video jalan dilindungi walau paling lama.
+        // Cek video jalan dilindungi walau paling lama (cap 2 eksplisit;
+        // default slider sekarang 3, tiga akun semua muat).
         assertEquals(listOf("b"),
+            slotEvictIds(listOf("a", "b", "c"), "c", setOf("a"), max = 2))
+        assertEquals(emptyList<String>(),
             slotEvictIds(listOf("a", "b", "c"), "c", setOf("a")))
         // Cache-hit hanya WebView hidup di Muse; selain itu cold.
         assertEquals("cache-hit", slotOpenKind(true, true, "https://muse.ai/chat"))
@@ -642,7 +645,10 @@ class RulesTest {
         // Sematan melebihi cap jalan keluar.
         assertEquals("tidak-perlu", pinOverflowAction(2, 3, 6))
         assertEquals("naikkan-cap", pinOverflowAction(4, 3, 6))
-        assertEquals("lepas-terlama", pinOverflowAction(4, 6, 6))
+        // Cap sudah di maks efektif + sematan melebihi cap: lepas.
+        // Sematan pas cap bukan overflow.
+        assertEquals("lepas-terlama", pinOverflowAction(7, 6, 6))
+        assertEquals("tidak-perlu", pinOverflowAction(6, 6, 6))
         // Status menetap satu baris, kartu maks 112dp font <=1,3.
         assertEquals(112, cardMaxHeightDp(1f))
         assertEquals(112, cardMaxHeightDp(1.3f))
