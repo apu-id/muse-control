@@ -150,8 +150,8 @@ val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0x
     }
 }
 
-@Composable fun McChip(text: String, selected: Boolean, onClick: () -> Unit,
-                      enabled: Boolean = true) {
+@Composable fun McChip(text: String, selected: Boolean, enabled: Boolean = true,
+                      onClick: () -> Unit) {
     // Centang lebar tetap: slot 14dp selalu ada, chip tidak lompat lebar.
     FilterChip(selected, onClick, { Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) {

@@ -925,23 +925,23 @@ class MainActivity : ComponentActivity() {
                             else shown.size) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!searchOpen) McChip("🔍", query.isNotEmpty()) { searchOpen = true }
+                    if (!searchOpen) McChip(text = "🔍", selected = query.isNotEmpty(), onClick = { searchOpen = true })
                     listOf("Semua", "Utama", "Farm", "Bebas").forEach { g ->
                         val n = if (g == "Semua") list.size else list.count { it.group == g }
-                        McChip("G·$g $n", filter == g) { filter = g }
+                        McChip(text = "G·$g $n", selected = filter == g, onClick = { filter = g })
                     }
                     Text("│", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    McChip("S·Semua ${list.size}", statusFilter == null) { statusFilter = null }
+                    McChip(text = "S·Semua ${list.size}", selected = statusFilter == null, onClick = { statusFilter = null })
                     listOf("Hidup", "Mati", "Captcha", "Belum dicek").forEach { st ->
                         val n = list.count {
                             if (st == "Belum dicek")
                                 statuses[it.id] !in listOf("Hidup", "Mati", "Captcha")
                             else statuses[it.id] == st }
-                        McChip("S·${statusLabel(st)} $n", statusFilter == st) {
+                        McChip(text = "S·${statusLabel(st)} $n", selected = statusFilter == st, onClick = {
                             view.tick(); statusFilter = if (statusFilter == st) null else st
-                        }
+                        })
                     }
-                    McChip("Terakhir", byRecent) { view.tick(); byRecent = !byRecent }
+                    McChip(text = "Terakhir", selected = byRecent, onClick = { view.tick(); byRecent = !byRecent })
                 }
             }
 
@@ -1329,7 +1329,7 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             listOf("Utama", "Farm", "Bebas").forEach { g ->
-                                McChip(g, group == g) { group = g }
+                                McChip(text = g, selected = group == g, onClick = { group = g })
                             }
                         }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),

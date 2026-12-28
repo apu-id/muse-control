@@ -80,12 +80,12 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
         // Filter 1 baris geser: level + kategori; cari + toggle detail ringkas.
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            listOf("Semua", "DEBUG", "INFO", "WARN", "ERROR").forEach { l -> McChip(l, level == l) { level = l } }
-            LOG_CATEGORIES.forEach { c -> McChip(c, category == c) { category = c } }
-            McChip(if (detail) "Detail ON" else "Detail", detail) {
+            listOf("Semua", "DEBUG", "INFO", "WARN", "ERROR").forEach { l -> McChip(text = l, selected = level == l, onClick = { level = l }) }
+            LOG_CATEGORIES.forEach { c -> McChip(text = c, selected = category == c, onClick = { category = c }) }
+            McChip(text = if (detail) "Detail ON" else "Detail", selected = detail, onClick = {
                 detail = !detail
                 context.getSharedPreferences("ui_list", 0).edit().putBoolean("log_detail", detail).apply()
-            }
+            })
         }
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
             label = { Text("Cari log") }, singleLine = true)
