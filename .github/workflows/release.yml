@@ -1,0 +1,33 @@
+name: release-apk
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      # Signing masih debug keystore dari cache. Keystore permanen perlu dibuat
+      # dan disimpan sebagai secret sebelum rilis publik stabil; tanpa itu,
+      # cache hilang = kunci berganti = APK tidak bisa menimpa yang lama.
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - run: gradle testReleaseUnitTest assembleRelease
+      - name: Siapkan APK + checksum
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/*.apk "dist/muse-control-${GITHUB_REF_NAME}.apk"
+          cd dist && sha256sum "muse-control-${GITHUB_REF_NAME}.apk" > "muse-control-${GITHUB_REF_NAME}.apk.sha256"
+      - name: Buat GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Muse Control $GITHUB_REF_NAME" \
+            --generate-notes
