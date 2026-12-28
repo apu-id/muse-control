@@ -345,8 +345,8 @@ open class SlotActivity : Activity() {
         val text = if (unlockPhase == 1) UNLOCK_PHRASE else UNLOCK_TEST
         w.evaluateJavascript(unlockSendJs(JSONObject.quote(text))) { raw ->
             if ((raw ?: "").trim('"') != "terisi") {
-                if (++unlockTries >= 2) unlockFinish("composer-tidak-ada") else unlockSave()
-                else handler.postDelayed(unlockPoll, 5000)
+                if (++unlockTries >= 2) unlockFinish("composer-tidak-ada")
+                else { unlockSave(); handler.postDelayed(unlockPoll, 5000) }
                 return@evaluateJavascript
             }
             handler.postDelayed({
@@ -360,8 +360,8 @@ open class SlotActivity : Activity() {
                         unlockDeadline = unlockSentAt + if (unlockPhase == 2) 120_000 else 240_000
                         unlockSave(); scheduleUnlockDeadline()
                         handler.postDelayed(unlockPoll, 4000)
-                    } else if (++unlockTries >= 2) unlockFinish("kirim-gagal") else unlockSave()
-                    else handler.postDelayed(unlockPoll, 5000)
+                    } else if (++unlockTries >= 2) unlockFinish("kirim-gagal")
+                    else { unlockSave(); handler.postDelayed(unlockPoll, 5000) }
                 }
             }, 900)
         }
