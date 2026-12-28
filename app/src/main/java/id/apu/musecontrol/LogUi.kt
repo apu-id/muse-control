@@ -6,7 +6,13 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,9 +51,15 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     }
     BackHandler { onClose() }
 
-    Column(Modifier.systemBarsPadding().padding(16.dp).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row {
+    Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp).fillMaxSize().padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             TextButton(onClose) { Text("‹ Kembali") }
+            Column(Modifier.weight(1f)) {
+                Text("Log", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${shown.size} baris", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Box {
                 OutlinedButton({ menu = true }) { Text(if (account.isEmpty()) "Semua akun" else names[account] ?: account.take(8)) }
                 DropdownMenu(menu, { menu = false }) {
@@ -56,10 +68,10 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Semua", "DEBUG", "INFO", "WARN", "ERROR").forEach { l -> Chip(l, level == l) { level = l } }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton({ version++ }) { Text("Muat ulang") }
             TextButton({
                 // Limited so the clipboard transaction stays small.
@@ -81,15 +93,39 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             TextButton({ exporter.launch("muse-control-log.txt") }, enabled = shown.isNotEmpty()) { Text("Ekspor") }
             TextButton({ confirm = true }) { Text("Hapus") }
         }
-        if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
-        if (shown.isEmpty()) Text("Belum ada log untuk filter ini")
+        AnimatedVisibility(message.isNotEmpty()) {
+            Card(shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                Text(message, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+        }
+        if (shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.fillMaxWidth().padding(28.dp),
+                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                Text("Belum ada log", fontWeight = FontWeight.SemiBold)
+                Text("untuk filter ini", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(shown.asReversed()) {
-                Column {
-                    Text("${it.time} · ${it.level} · ${it.tag} · ${names[it.account] ?: it.account.take(8)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when (it.level) { "ERROR" -> Color(0xFFFF8A80); "WARN" -> Color(0xFFFFD166); else -> Color(0xFF9E9AA7) })
-                    Text(it.message, style = MaterialTheme.typography.bodySmall)
+            items(shown.asReversed()) { line ->
+                val accent = when (line.level) { "ERROR" -> Color(0xFFFF8A80); "WARN" -> Color(0xFFFFD166);
+                    "INFO" -> Color(0xFF8FE3C0); else -> Color(0xFF9E9AA7) }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.width(4.dp).heightIn(min = 36.dp).clip(RoundedCornerShape(50)).background(accent))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                InfoPill(line.level, accent)
+                                Text("${line.time} · ${line.tag} · ${names[line.account] ?: line.account.take(8)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(line.message, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        }
+                    }
                 }
             }
         }

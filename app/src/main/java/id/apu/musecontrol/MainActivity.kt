@@ -9,7 +9,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,10 +77,16 @@ class MainActivity : ComponentActivity() {
         locked = flag("lock").exists()
         val store = Store(this)
         setContent {
-            MaterialTheme(colorScheme = AppColors) {
+            MaterialTheme(colorScheme = AppColors, shapes = AppShapes) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (locked) Column(Modifier.systemBarsPadding().padding(16.dp)) {
-                        Button({ unlock() }) { Text("Buka kunci") }
+                    if (locked) Column(Modifier.systemBarsPadding().fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        AccountAvatar("Muse", null)
+                        Spacer(Modifier.height(16.dp))
+                        Text("Muse Control", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("Terkunci", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(20.dp))
+                        Button({ unlock() }, Modifier.fillMaxWidth()) { Text("Buka kunci") }
                     } else Crossfade(logFor, label = "screen") { account ->
                         if (account != null) LogPanel(store.load(), account) { logFor = null }
                         else Main(store)
@@ -196,18 +208,41 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) { checkUpdate(manual = false) }
         Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Muse Control", style = MaterialTheme.typography.headlineMedium)
-            Text("${list.size} akun", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ showAdd = !showAdd }) { Text(if (showAdd) "Tutup" else "Tambah akun") }
-                OutlinedButton({ showSettings = !showSettings }) { Text(if (showSettings) "Tutup" else "Pengaturan") }
-                TextButton({ logFor = "" }) { Text("Log") }
+            Card(Modifier.fillMaxWidth().fadeSlide(), shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.background(AccentGradient).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AccountAvatar("Muse", if (list.any { statuses[it.id] == "Hidup" }) "Hidup" else null)
+                        Column(Modifier.weight(1f)) {
+                            Text("Muse Control", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text("${list.size} akun · v$currentVer", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        InfoPill("${list.count { statuses[it.id] == "Hidup" }} hidup", statusColor("Hidup"))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ showAdd = !showAdd }, Modifier.weight(1f)) { Text(if (showAdd) "Tutup" else "+ Akun") }
+                        OutlinedButton({ showSettings = !showSettings }, Modifier.weight(1f)) { Text(if (showSettings) "Tutup" else "Pengaturan") }
+                        OutlinedButton({ logFor = "" }) { Text("Log") }
+                    }
+                }
             }
-            if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
+            AnimatedVisibility(message.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Text(message, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
             release?.let { r ->
-                Card(Modifier.fillMaxWidth()) {
+                Card(Modifier.fillMaxWidth().fadeSlide(1), shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Update tersedia: ${r.version}", style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InfoPill("UPDATE", MaterialTheme.colorScheme.primary)
+                            Text(r.version, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
                         Text("Versi sekarang $currentVer", style = MaterialTheme.typography.bodySmall)
                         if (r.notes.isNotEmpty()) Text(r.notes, style = MaterialTheme.typography.bodySmall)
                         if (updateBusy && updateProgress >= 0f) LinearProgressIndicator(
@@ -220,8 +255,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionTitle("Tambah akun", "Proxy per akun, kosong berarti tanpa proxy")
                     OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
                     OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 3,
                         visualTransformation = MaskProxyPassword,
@@ -240,8 +276,9 @@ class MainActivity : ComponentActivity() {
                 }
             } }
 
-            AnimatedVisibility(showSettings) { Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AnimatedVisibility(showSettings) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionTitle("Pengaturan", "Keamanan, backup, dan update")
                     val auto = remember(tick) { flag("auto_on").exists() }
                     val lock = remember(tick) { flag("lock").exists() }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -261,31 +298,33 @@ class MainActivity : ComponentActivity() {
                         TextButton({ Backups.disable(this@MainActivity); message = "Backup harian mati" }) { Text("Matikan") }
                     }
                     Text(remember(tick) { Backups.status(this@MainActivity) }, style = MaterialTheme.typography.bodySmall)
-                    Text("Update aplikasi", style = MaterialTheme.typography.titleSmall)
+                    SectionTitle("Update aplikasi")
                     Text("Versi $currentVer", style = MaterialTheme.typography.bodySmall)
                     if (updateMsg.isNotEmpty()) Text(updateMsg, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ checkUpdate(manual = true) }, enabled = !updateBusy) { Text("Cek update") }
                         if (release != null) Button({ downloadUpdate() }, enabled = !updateBusy) { Text("Unduh & install") }
                     }
-                    Text("Log auto-approve", style = MaterialTheme.typography.titleSmall)
+                    SectionTitle("Log auto-approve")
                     val log = events.filter { it[2] == "approve" }.takeLast(20).reversed()
                     if (log.isEmpty()) Text("Belum ada", style = MaterialTheme.typography.bodySmall)
                     log.forEach { Text("${it[0]}  ${it[3]}", style = MaterialTheme.typography.bodySmall) }
                 }
             } }
 
-            if (list.isEmpty()) Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Belum ada akun", style = MaterialTheme.typography.titleMedium)
+            if (list.isEmpty()) Card(Modifier.fillMaxWidth().fadeSlide(2), shape = RoundedCornerShape(24.dp)) {
+                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccountAvatar("Muse", null)
+                    Text("Belum ada akun", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("Ketuk \"Tambah akun\" untuk mulai.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Cari akun") }, singleLine = true)
-                Row { listOf("Semua", "Utama", "Farm", "Bebas").forEach { g -> Chip(g, filter == g) { filter = g } } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Semua", "Utama", "Farm", "Bebas").forEach { g -> Chip(g, filter == g) { filter = g } } }
             }
 
-            if (list.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if (list.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Hidup", "Mati", "Captcha").forEach { s ->
                     Chip("$s ${list.count { statuses[it.id] == s }}", statusFilter == s) {
                         view.tick(); statusFilter = if (statusFilter == s) null else s
@@ -297,35 +336,52 @@ class MainActivity : ComponentActivity() {
                     (statusFilter == null || statuses[it.id] == statusFilter) }
                 .sortedByDescending { if (byRecent) Recent.at(this@MainActivity, it.id) else 0L }
                 .sortedByDescending { it.pinned }
-            if (list.isNotEmpty() && shown.isEmpty()) Card(Modifier.fillMaxWidth()) {
+            if (list.isNotEmpty() && shown.isEmpty()) Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Tidak ada akun yang cocok")
                     TextButton({ query = ""; filter = "Semua"; statusFilter = null }) { Text("Hapus filter") }
                 }
             }
-            shown.forEach { a ->
+            shown.forEachIndexed { index, a ->
                 fun last(kind: String) = events.lastOrNull { it[1] == a.id && it[2] == kind }
                 val status = last("status")
                 val exit = last("exit")
                 val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
-                key(a.id) { Card(Modifier.fillMaxWidth().animateContentSize().clickable {
-                    view.tick(); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a) }) {
-                    Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text((if (a.pinned) "📌 " else "") + a.label, style = MaterialTheme.typography.titleMedium)
-                                Text(a.group, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                key(a.id) { Card(Modifier.fillMaxWidth().fadeSlide(index + 2).animateContentSize().clickable {
+                    view.tick(); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a) },
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 8.dp, bottom = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AccountAvatar(a.label, status?.get(3))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(a.label, style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    InfoPill(a.group)
+                                    if (a.pinned) InfoPill("Pin", MaterialTheme.colorScheme.secondary)
+                                    if (a.strict) InfoPill("Ketat", MaterialTheme.colorScheme.tertiary)
+                                }
                             }
                             TextButton({ editing = a }) { Text("Atur") }
+                            Text("›", style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        StatusLine(status?.get(3), status?.let { "${it[3]} · ${it[0]}" } ?: "Belum dicek")
-                        Text(if (a.type == "none") "Exit: tanpa proxy"
-                            else "Exit: " + (exit?.let { "${it[3]} · ${it[0]}" } ?: "belum dicek"))
-                        Text("Kuota (manual): ${if (a.quota.isEmpty()) "-" else a.quota + "%"} · reset ${a.reset.ifEmpty { "-" }}")
-                        if (a.strict) Text("Mode ketat: tolak jika exit gagal")
-                        if (due) Text("Jadwal reset sudah lewat", color = MaterialTheme.colorScheme.error)
-                        last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall) }
+                        Row(Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StatusLine(status?.get(3), status?.let { "${it[3]} · ${it[0]}" } ?: "Belum dicek")
+                            InfoPill(if (a.type == "none") "Tanpa proxy"
+                                else "Exit " + (exit?.let { it[3] } ?: "belum dicek"))
+                            if (a.quota.isNotEmpty()) InfoPill("Kuota ${a.quota}%")
+                        }
+                        if (a.reset.isNotEmpty() || due) Text(
+                            if (due) "Jadwal reset sudah lewat · ${a.reset}" else "Reset ${a.reset}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (due) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 } }
             }

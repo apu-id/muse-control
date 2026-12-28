@@ -18,6 +18,9 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.widget.TextView
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -101,13 +104,18 @@ open class SlotActivity : Activity() {
         // Must run before any WebView or CookieManager use in this process.
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
         AppLog.add(this, "DEBUG", "slot", a.id, "proses slot siap")
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
-        status = TextView(this).apply { text = a.label; setPadding(24, 8, 24, 8) }
-        val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(16, 0, 16, 0) }
-        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Akun"; setOnClickListener { tick(); home() } })
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
+            setBackgroundColor(Color.rgb(16, 15, 20)) }
+        status = TextView(this).apply { text = a.label; setPadding(16, 12, 16, 12)
+            setTextColor(Color.rgb(242, 239, 247)); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(8, 4, 8, 4)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(58, 36, 30), Color.rgb(42, 36, 56), Color.rgb(23, 53, 43))) }
+        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Akun"; setTextColor(Color.rgb(255, 181, 155)); setOnClickListener { tick(); home() } })
         bar.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = "↻"
+            text = "↻"; setTextColor(Color.rgb(255, 181, 155)); textSize = 18f
             contentDescription = "Muat ulang halaman"
             setOnClickListener { tick(); web?.reload() }
         })
@@ -213,7 +221,7 @@ open class SlotActivity : Activity() {
 
     private fun showRetry() {
         if (retry != null) return
-        retry = Button(this).apply { text = "Coba lagi"; setOnClickListener { connect(account) } }
+        retry = Button(this).apply { text = "Coba lagi"; setTextColor(Color.rgb(74, 23, 0)); background = GradientDrawable().apply { setColor(Color.rgb(255, 181, 155)); cornerRadius = 28f }; setOnClickListener { connect(account) } }
         root.addView(retry)
     }
 

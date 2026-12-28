@@ -1,31 +1,83 @@
 package id.apu.musecontrol
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 
 val AppColors = darkColorScheme(
     primary = Color(0xFFFFB59B), onPrimary = Color(0xFF4A1700),
-    secondaryContainer = Color(0xFF4B352C), onSecondaryContainer = Color(0xFFFFDBCF),
-    background = Color(0xFF121116), surface = Color(0xFF121116),
-    surfaceVariant = Color(0xFF1F1D25), surfaceContainerHighest = Color(0xFF1F1D25),
-    surfaceContainerHigh = Color(0xFF25232C)
+    primaryContainer = Color(0xFF5A2A18), onPrimaryContainer = Color(0xFFFFE3D6),
+    secondary = Color(0xFFCDBDFF), onSecondary = Color(0xFF2E1B5E),
+    secondaryContainer = Color(0xFF3A3352), onSecondaryContainer = Color(0xFFE7DEFF),
+    tertiary = Color(0xFF8FE3C0), onTertiary = Color(0xFF063827),
+    background = Color(0xFF100F14), onBackground = Color(0xFFF2EFF7),
+    surface = Color(0xFF100F14), onSurface = Color(0xFFF2EFF7),
+    surfaceVariant = Color(0xFF24212D), onSurfaceVariant = Color(0xFFC9C2D6),
+    surfaceContainerLowest = Color(0xFF0B0A0F), surfaceContainerLow = Color(0xFF17151E),
+    surfaceContainer = Color(0xFF1C1A24), surfaceContainerHigh = Color(0xFF24212E),
+    surfaceContainerHighest = Color(0xFF2D2938),
+    outline = Color(0xFF554E66), outlineVariant = Color(0xFF373243),
+    error = Color(0xFFFF9D94), onError = Color(0xFF5A0F0A)
 )
+val AppShapes = Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))
+val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0xFF2A2438), Color(0xFF17352B)))
 
 fun statusColor(status: String?) = when (status) {
-    "Hidup" -> Color(0xFF7DDC8B)
-    "Mati" -> Color(0xFFFF8A80)
-    "Captcha" -> Color(0xFFFFD166)
-    else -> Color(0xFF9E9AA7)
+    "Hidup" -> Color(0xFF7DDC8B); "Mati" -> Color(0xFFFF8A80)
+    "Captcha" -> Color(0xFFFFD166); else -> Color(0xFF9E9AA7)
 }
 
-@Composable
-fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
-    if (selected) FilledTonalButton(onClick) { Text(text) } else TextButton(onClick) { Text(text) }
+@Composable fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(selected, onClick, { Text(text, maxLines = 1) }, shape = RoundedCornerShape(50),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer))
+}
+
+@Composable fun SectionTitle(text: String, subtitle: String? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable fun InfoPill(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.13f))
+        .border(1.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50))
+        .padding(horizontal = 9.dp, vertical = 4.dp)) {
+        Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+    }
+}
+
+@Composable fun AccountAvatar(label: String, status: String?) {
+    val initial = label.trim().firstOrNull()?.uppercase() ?: "M"
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.BottomEnd) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(AccentGradient)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(15.dp)),
+            contentAlignment = Alignment.Center) {
+            Text(initial, style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
+        Box(Modifier.size(13.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+            .padding(2.dp).clip(CircleShape).background(statusColor(status)))
+    }
 }
 
 /** Hides the password part of a proxy URL while typing. Keeps the text length. */

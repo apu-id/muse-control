@@ -6,12 +6,16 @@ import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
@@ -25,16 +29,30 @@ object Recent {
     fun at(c: Context, id: String) = prefs(c).getLong(id, 0L)
 }
 
-/** The dot pulses only for states that need attention, so most cards stay still. */
-@Composable
-fun StatusLine(status: String?, text: String) {
+/** Gentle one-shot entrance for cards and banners. */
+@Composable fun Modifier.fadeSlide(index: Int = 0): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(320, delayMillis = index.coerceAtMost(8) * 35, easing = FastOutSlowInEasing))
+    }
+    return graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * 18f
+    }
+}
+
+/** Status as a soft pill; the dot pulses only for states that need attention. */
+@Composable fun StatusLine(status: String?, text: String) {
     val color by animateColorAsState(statusColor(status), label = "status")
     val pulse = if (status == "Captcha" || status == "Mati") {
         rememberInfiniteTransition(label = "pulse").animateFloat(1f, 0.25f,
             infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "alpha")
     } else null
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(9.dp).graphicsLayer { alpha = pulse?.value ?: 1f }.background(color, CircleShape))
-        Text(text, color = color)
+    Row(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.12f))
+        .border(1.dp, color.copy(alpha = 0.25f), RoundedCornerShape(50))
+        .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = pulse?.value ?: 1f }.background(color, CircleShape))
+        Text(text, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }

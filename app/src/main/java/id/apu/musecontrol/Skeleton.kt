@@ -16,7 +16,7 @@ fun skeleton(context: Context): View {
     }
     for ((width, height) in listOf(180 to 24, 320 to 72, 260 to 16, 300 to 16, 320 to 120, 200 to 16)) {
         val bar = View(context)
-        bar.background = GradientDrawable().apply { setColor(0xFF25232C.toInt()); cornerRadius = 8 * d }
+        bar.background = GradientDrawable().apply { setColor(0xFF2D2938.toInt()); cornerRadius = 14 * d }
         box.addView(bar, LinearLayout.LayoutParams((width * d).toInt(), (height * d).toInt())
             .apply { bottomMargin = (16 * d).toInt() })
     }
