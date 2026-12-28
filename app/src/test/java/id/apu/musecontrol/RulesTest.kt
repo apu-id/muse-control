@@ -36,6 +36,16 @@ class RulesTest {
         assertEquals("HTTP 401", redact("HTTP 401"))
     }
 
+    @Test fun proxyEditing() {
+        val a = Account("id", "x", "socks5", "h", 1, "u", "p")
+        assertEquals(a, editProxy(a, " "))
+        assertEquals("none", editProxy(a, "-")!!.type)
+        val b = editProxy(a, "http://other:8080")!!
+        assertEquals("id", b.id)
+        assertEquals("", b.pass)
+        assertNull(editProxy(a, "salah"))
+    }
+
     @Test fun denyWords() {
         val deny = Regex(DENY, RegexOption.IGNORE_CASE)
         assertTrue(deny.containsMatchIn("Run shell command"))
