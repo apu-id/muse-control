@@ -1,6 +1,10 @@
 package id.apu.musecontrol
 
 import android.graphics.Bitmap
+import android.graphics.drawable.AnimatedImageDrawable
+import android.widget.ImageView
+import android.widget.VideoView
+import java.io.File
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,6 +13,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,14 +91,32 @@ fun accountInitials(label: String): String {
     return if (digit != null && clean.any { it.isLetter() }) "$letter$digit" else letter
 }
 
-@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null) {
+@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null, animated: AnimatedImageDrawable? = null, video: File? = null) {
     val accent = accountAccent(accountId)
     Box(Modifier.size(48.dp), contentAlignment = Alignment.BottomEnd) {
         Box(Modifier.size(48.dp).clip(CircleShape)
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center) {
-            if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Avatar $label",
+            if (video != null) {
+                AndroidView(factory = { ctx -> VideoView(ctx).apply {
+                    contentDescription = "Avatar $label"
+                    setVideoPath(video.absolutePath)
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = true; mp.setVolume(0f, 0f)
+                        mp.setVideoScalingMode(android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
+                        start()
+                    }
+                } }, modifier = Modifier.fillMaxSize())
+            }
+            else if (animated != null) {
+                DisposableEffect(animated) { animated.start(); onDispose { animated.stop() } }
+                AndroidView(factory = { ctx -> ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    contentDescription = "Avatar $label"
+                } }, update = { it.setImageDrawable(animated) }, modifier = Modifier.fillMaxSize())
+            }
+            else if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Avatar $label",
                 Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Text(accountInitials(label), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = accent)

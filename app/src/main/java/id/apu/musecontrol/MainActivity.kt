@@ -360,7 +360,9 @@ class MainActivity : ComponentActivity() {
                         Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             AccountAvatar(a.label, status?.get(3), a.id,
-                                remember(a.id, tick) { Avatars.load(this@MainActivity, a.id) })
+                                remember(a.id, tick) { Avatars.load(this@MainActivity, a.id) },
+                                remember(a.id, tick) { Avatars.loadAnimated(this@MainActivity, a.id) },
+                                remember(a.id, tick) { Avatars.videoFile(this@MainActivity, a.id) })
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(a.label, style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1)

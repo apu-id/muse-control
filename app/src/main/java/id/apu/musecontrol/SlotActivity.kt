@@ -110,14 +110,14 @@ open class SlotActivity : Activity() {
     private val avatarRetry = object : Runnable {
         override fun run() {
             val w = web ?: return
-            if (Avatars.load(applicationContext, accountId) != null) { avatarTries = 0; return }
+            if (Avatars.recentlyChecked(applicationContext, accountId)) { avatarTries = 0; return }
             if (avatarTries < 12) captureAvatar(w)
         }
     }
 
     private fun captureAvatar(w: WebView) {
         val now = System.currentTimeMillis()
-        if (Avatars.load(applicationContext, accountId) != null && now - lastAvatarAt < 3_600_000) return
+        if (Avatars.recentlyChecked(applicationContext, accountId) && now - lastAvatarAt < 3_600_000) return
         if (now - lastAvatarAt < 10_000 || !onMuse(w.url)) return
         lastAvatarAt = now
         avatarTries++
