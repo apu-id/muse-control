@@ -26,6 +26,16 @@ class RulesTest {
         assertTrue(ok[0].second.contains("HttpOnly"))
     }
 
+    @Test fun logRedaction() {
+        for (secret in listOf("password=rahasia", "Cookie: sid=abc", "otp 123456",
+                "socks5://u:rahasia@host:1", "a".repeat(40))) {
+            val out = redact(secret)
+            assertTrue(out, out.contains("***"))
+            assertFalse(out, out.contains("rahasia") || out.contains("123456") || out.contains("abc"))
+        }
+        assertEquals("HTTP 401", redact("HTTP 401"))
+    }
+
     @Test fun denyWords() {
         val deny = Regex(DENY, RegexOption.IGNORE_CASE)
         assertTrue(deny.containsMatchIn("Run shell command"))
