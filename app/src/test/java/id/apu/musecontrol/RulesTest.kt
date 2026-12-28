@@ -419,10 +419,13 @@ class RulesTest {
         assertEquals(3, slotCacheMax(null))
         assertEquals(1, slotCacheMax("1"))
         assertEquals(2, slotCacheMax("2")) // nilai lama tetap valid
-        assertEquals(6, slotCacheMax("6"))
-        assertEquals(6, slotCacheMax("9")) // clamp ke max 6 akun
-        assertEquals(9, slotCacheMax("9", 9))
-        assertEquals(9, slotCacheMax("99", 9)) // clamp ke max baru
+        // Cap RAM loop1 menang: RAM tak terbaca konservatif 3,
+        // RAM cukup baru clamp jumlah akun yang menentukan.
+        assertEquals(3, slotCacheMax("6"))
+        assertEquals(6, slotCacheMax("6", 6, 12.0))
+        assertEquals(6, slotCacheMax("9", 6, 12.0)) // clamp ke max 6 akun
+        assertEquals(8, slotCacheMax("9", 9, 16.0)) // clamp cap RAM 8
+        assertEquals(8, slotCacheMax("99", 9, 16.0)) // clamp ke max baru
         assertEquals(1, slotCacheMax("0", 9))
         assertEquals(3, slotCacheMax("abc", 9))
         assertEquals("1 Hidup · 5 Ditangguhkan · paling ringan", slotCacheLabel(1, 6))
@@ -599,7 +602,7 @@ class RulesTest {
         assertTrue(prefetchAllowed(false, true, true, true))
         // Decode avatar terbatas.
         assertEquals(1, avatarSampleSize(256, 256))
-        assertEquals(4, avatarSampleSize(2048, 2048))
+        assertEquals(8, avatarSampleSize(2048, 2048)) // hasil 256px, batas decode
         assertTrue(avatarDecodeAllowed(512, 512))
         assertFalse(avatarDecodeAllowed(9000, 100))
         assertFalse(avatarDecodeAllowed(8, 8))
@@ -922,7 +925,7 @@ class RulesTest {
         assertFalse(retryAllowedForCause("checkpoint", 0))
         assertFalse(retryAllowedForCause("exit-gagal", LOADING_RETRY_MAX))
         assertTrue(retryCountdownLabel(4_200, 1).contains("5 dtk"))
-        assertTrue(retryCountdownLabel(4_200, 1).contains("Berhenti/Batal"))
+        assertTrue(retryCountdownLabel(4_200, 1).contains("Coba sekarang/Batal/Tunda")) // wording loop10
         assertTrue(retryStopLabel("muse 1").contains("Berhenti retry"))
         assertTrue(retryStopLabel("muse 1").contains("muse 1"))
         assertFalse(retryLocksOtherAccounts())
