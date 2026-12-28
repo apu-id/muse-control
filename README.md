@@ -27,10 +27,10 @@ bila Android meminta, lalu buka app-nya. Syarat: Android 10 (API 29) ke atas.
 
 - Tambah/hapus akun, grup, pencarian, pin, urutan, edit label
 - Status sesi (Hidup/Mati/Captcha) + jam verifikasi terakhir
-- Quota per akun dari halaman Settings → Usage akun itu sendiri: persen
+- Kuota per akun dari halaman Settings → Usage akun itu sendiri: persen
   terpakai/sisa, reset, dan tier yang terbaca labelnya. Token tidak
   dikarang; kalau belum terbaca, kartu bilang belum terbaca, bukan angka
-  tebakan. Quota manual hanya fallback berlabel.
+  tebakan. Kuota manual hanya fallback berlabel.
 - Cek video per akun/bulk kecil: cek ketersediaan, bukan janji unlock.
   Hasil akhir tercatat di kartu, bisa dibatalkan, antrean macet
   difinalisasi tanpa kirim ulang.
@@ -59,12 +59,12 @@ checkpoint.
   ("-" menghapus). Butuh proxy utama. Cadangan dipakai hanya jika proxy
   utama gagal; kalau keduanya mati, koneksi ditolak, tidak pernah
   langsung pakai IP asli.
-- **Blokir halaman kalau proxy gagal** (dulu "Tolak jika exit gagal"):
+- **Blokir kalau proxy gagal**:
   Atur > nyalakan saklar > Simpan. Default mati. Saat menyala hanya proxy
   utama yang dipakai, halaman diblokir jika proxy gagal, dan akun tanpa
   proxy ditolak. Saat mati pun akun berproxy tidak pernah jatuh ke IP
   langsung.
-- **Tes jalur** di kartu mengecek exit negara/kota lewat proxy akun itu
+- **Tes proxy** di kartu mengecek exit negara/kota lewat proxy akun itu
   tanpa login atau mengirim apa pun.
 
 Detail teknis WSS: proxy bisa berupa `wss://host/ws?k=token`,
@@ -104,7 +104,7 @@ sebelum membagikannya.
 ## Keterbatasan
 
 - Status sesi tebakan dari halaman; tidak ada cek massal.
-- Quota hanya terbaca sesudah halaman Settings → Usage akun itu dibuka.
+- Kuota hanya terbaca sesudah halaman Settings → Usage akun itu dibuka.
 - Auto-approve mati secara bawaan; jangan nyalakan di akun yang
   terhubung email/MCP, dan pahami risikonya sebelum memakai.
 - Upload/download file, izin mikrofon/kamera, dan FLAG_SECURE belum ada.

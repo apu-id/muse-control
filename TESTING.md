@@ -61,7 +61,7 @@
 
 ## 0.6.1-beta WSS
 - [ ] Proxy akun wss://host/ws?k=token benar: exit sesuai negara server, login tetap.
-- [ ] Token salah/port salah + Tolak jika exit gagal ON: halaman diblokir, tidak direct.
+- [ ] Token salah/port salah + Blokir kalau proxy gagal ON: halaman diblokir, tidak direct.
 - [ ] Matikan server WS tengah sesi: request gagal, halaman tertutup (mode ketat).
 - [ ] Log ekspor tidak memuat token (?k=***).
 
@@ -73,11 +73,11 @@ screenshot bila FAIL. Bug flaky: ulangi 5 kali, catat repro rate
 
 - [ ] Isolasi: login A dan B, pindah bolak-balik 5 kali; identitas,
   avatar, quota, dan log tidak tertukar (5/5).
-- [ ] Fail-exit: proxy port salah + "Blokir halaman kalau proxy gagal"
+- [ ] Fail-exit: proxy port salah + "Blokir kalau proxy gagal"
   ON; halaman diblokir, tidak ada koneksi direct (cek log/PCAPdroid).
 - [ ] Login persist: login, tutup Recents, buka lagi; tetap login.
   Force-stop app, buka lagi; tetap login, status Hidup + jam verifikasi.
-- [ ] Quota: Buka Usage; persen/reset/tier kartu cocok dengan halaman
+- [ ] Kuota: Buka Usage; persen/reset/tier kartu cocok dengan halaman
   Settings → Usage. Belum dibuka: kartu "belum terbaca", tanpa persen.
 - [ ] Avatar: animasi/video hanya jalan di kartu terlihat, kartu lain
   poster statis; scroll 5 kali tidak restart/jank; format bergerak
