@@ -167,3 +167,49 @@ fun statusLabel(status: String?): String = when (status) {
     else -> "Belum dicek"
 }
 
+
+/** Retry avatar: berhenti kalau kode gagal sama konsisten, backoff naik.
+ *  Murni buat test. Kode host-salah/kandidat-0 tidak akan sembuh
+ *  dengan retry membabi buta 5x dalam semenit. */
+fun avatarRetryDelayMs(consecutiveSameFail: Int): Long = when {
+    consecutiveSameFail <= 0 -> 8_000L
+    consecutiveSameFail == 1 -> 20_000L
+    consecutiveSameFail == 2 -> 45_000L
+    else -> -1L // berhenti ronde ini
+}
+fun avatarFailKey(code: String): String = when {
+    code.startsWith("host-salah") -> "host-salah"
+    code.startsWith("kandidat-0") || code.contains("tidak-ada-kandidat") -> "kandidat-0"
+    else -> code.take(40)
+}
+/** Quota nav: maks percobaan + jeda naik, jangan spam settings-tidak-ketemu. */
+fun usageNavDelayMs(tryIndex: Int): Long = when {
+    tryIndex < 2 -> 2_000L
+    tryIndex < 4 -> 4_000L
+    tryIndex < 6 -> 8_000L
+    else -> -1L
+}
+/** Proxy DNS/SSL/abort: retry terbatas, error lain langsung final. */
+fun proxyRetryable(errorClass: String): Boolean =
+    errorClass in setOf("UnknownHostException", "SSLHandshakeException",
+        "ConnectException", "SocketTimeoutException", "SocketException")
+fun proxyErrorLabel(errorClass: String): String = when (errorClass) {
+    "UnknownHostException" -> "DNS proxy tidak ketemu (jaringan/DNS)"
+    "SSLHandshakeException" -> "TLS proxy gagal handshake"
+    "ConnectException", "SocketException" -> "koneksi proxy terputus"
+    "SocketTimeoutException" -> "proxy timeout"
+    else -> "cek exit gagal ($errorClass)"
+}
+/** Filter log detail: level+kategori+akun+cari. Murni buat test. */
+fun logMatches(line: LogLine, level: String, category: String,
+               account: String, query: String, detail: Boolean): Boolean {
+    if (!detail && line.level == "DEBUG") return false
+    if (level != "Semua" && line.level != level) return false
+    if (category != "Semua" && line.tag != category) return false
+    if (account.isNotEmpty() && line.account != account) return false
+    if (query.isNotBlank() && !line.message.contains(query, true) &&
+        !line.tag.contains(query, true)) return false
+    return true
+}
+val LOG_CATEGORIES = listOf("Semua", "slot", "proxy", "avatar", "quota",
+    "unlock", "halaman", "sesi")

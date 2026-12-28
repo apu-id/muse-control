@@ -93,7 +93,11 @@ object Avatars {
     fun keepExistingMoving(existingMoving: Boolean, newMoving: Boolean): Boolean =
         existingMoving && !newMoving
     fun hasMoving(context: Context, accountId: String): Boolean =
-        videoFile(context, accountId) != null || loadAnimated(context, accountId) != null
+        // File bergerak apa pun yang ada di disk dilindungi, walau decode
+        // sesaat gagal: kandidat statis tidak boleh menimpa mp4/webp-animasi.
+        listOf("mp4", "mov", "webm", "gif", "apng").any {
+            File(context.filesDir, "avatar_$accountId.$it").let { f -> f.isFile && f.length() > 0 }
+        } || loadAnimated(context, accountId) != null
 
     fun saveBytes(context: Context, accountId: String, bytes: ByteArray): Boolean {
         if (bytes.isEmpty() || bytes.size > 4_000_000) return false

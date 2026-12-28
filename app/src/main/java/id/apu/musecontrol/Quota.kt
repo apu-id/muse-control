@@ -140,17 +140,23 @@ return JSON.stringify({ok:0,reason:onUsage?'label-tidak-ketemu':'belum-buka-usag
  */
 val USAGE_NAV_JS = """
 (()=>{try{
-const els=[...document.querySelectorAll('button,a,[role=button],[role=menuitem],[role=tab]')]
+const els=[...document.querySelectorAll('button,a,[role=button],[role=menuitem],[role=tab],[aria-label]')]
   .filter(e=>e.getClientRects().length);
-const name=e=>((e.getAttribute('aria-label')||'')+' '+(e.innerText||'')).trim().toLowerCase();
+const name=e=>((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')+' '+(e.innerText||'')).trim().toLowerCase();
+const href=e=>(e.getAttribute&&e.getAttribute('href')||'').toLowerCase();
 const path=(location.pathname||'').toLowerCase();
-const usage=els.find(e=>/^(usage|kuota|penggunaan|quota)$/.test(name(e)))
+const usage=els.find(e=>/usage|quota/.test(href(e)))
+  ||els.find(e=>/^(usage|kuota|penggunaan|quota)$/.test(name(e)))
   ||els.find(e=>/\b(usage|kuota|penggunaan)\b/.test(name(e))&&name(e).length<40);
 if(usage&&!/usage|quota/.test(path)){usage.click();return 'klik-usage';}
 if(/settings|usage|quota|billing|plan/.test(path))return usage?'usage-terbuka':'di-settings';
-const settings=els.find(e=>/^(settings|pengaturan)$/.test(name(e)))
+const settings=els.find(e=>/settings|pengaturan/.test(href(e)))
+  ||els.find(e=>/^(settings|pengaturan)$/.test(name(e)))
   ||els.find(e=>/\b(settings|pengaturan)\b/.test(name(e))&&name(e).length<40);
 if(settings){settings.click();return 'klik-settings';}
+// Fallback: menu profil/avatar dulu, Settings biasanya di dalamnya.
+const profile=els.find(e=>/profile|profil|account|akun|avatar|menu/.test(name(e))&&name(e).length<40);
+if(profile){profile.click();return 'klik-profil';}
 return 'settings-tidak-ketemu';
 }catch(e){return 'js-error'}})()
 """.trimIndent()
@@ -191,5 +197,6 @@ fun quotaReasonLabel(code: String): String = when {
     code == "label-tidak-ketemu" -> "label kuota tidak ketemu di halaman Usage"
     code == "persen-tidak-ketemu" -> "persen kuota tidak ketemu di halaman Usage"
     code.startsWith("host-salah") -> "halaman Usage belum terbuka di akun ini"
+    code == "settings-tidak-ketemu" -> "tombol Settings tidak ketemu, buka Settings manual lalu Usage"
     else -> "belum berhasil dibaca"
 }

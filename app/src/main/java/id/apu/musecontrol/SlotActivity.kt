@@ -126,10 +126,14 @@ open class SlotActivity : Activity() {
 
     private var lastAvatarAt = 0L
     private var avatarTries = 0
+    private var avatarFailKey = ""
+    private var avatarFailStreak = 0
+    private var avatarStopped = false
 
     private val avatarRetry = object : Runnable {
         override fun run() {
             val w = web ?: return
+            if (avatarStopped) return
             if (Avatars.recentlyChecked(applicationContext, accountId)) { avatarTries = 0; return }
             captureAvatar(w)
         }
@@ -167,12 +171,10 @@ open class SlotActivity : Activity() {
             AppLog.add(applicationContext, "WARN", "avatar", accountId,
                 "avatar gagal: evaluate-" + it.javaClass.simpleName)
         }
+        // Jadwal berikutnya diatur bridge fail/save; default backoff streak.
         handler.removeCallbacks(avatarRetry)
-        handler.postDelayed(avatarRetry, when {
-            avatarTries < 4 -> 8_000L
-            avatarTries < 10 -> 15_000L
-            else -> 30_000L
-        })
+        val delay = avatarRetryDelayMs(avatarFailStreak)
+        if (delay > 0) handler.postDelayed(avatarRetry, delay)
     }
 
     private var lastQuotaAt = 0L
@@ -224,27 +226,37 @@ open class SlotActivity : Activity() {
     }
 
     /** Buka Usage atas tap user: klik Settings lalu Usage, capture sesudahnya. */
+    private var lastUsageCode = ""
     private val usageNav = object : Runnable {
         override fun run() {
             val w = web ?: return
-            if (!usageMode || usageNavTries >= 12) return
+            if (!usageMode) return
+            val delay = usageNavDelayMs(usageNavTries)
+            if (delay < 0) {
+                usageMode = false
+                QuotaCache.saveReason(applicationContext, accountId, "settings-tidak-ketemu")
+                AppLog.add(applicationContext, "WARN", "quota", accountId,
+                    "buka usage berhenti: Settings tidak ketemu sesudah $usageNavTries percobaan, buka manual")
+                return
+            }
             usageNavTries++
-            if (!onMuse(w.url)) { handler.postDelayed(this, 3000); return }
+            if (!onMuse(w.url)) { handler.postDelayed(this, delay); return }
             w.evaluateJavascript(USAGE_NAV_JS) { raw ->
                 val code = (raw ?: "").trim('"')
-                AppLog.add(applicationContext, "INFO", "quota", accountId,
+                if (code != lastUsageCode) AppLog.add(applicationContext, "INFO", "quota", accountId,
                     "buka usage: $code")
+                lastUsageCode = code
                 captureQuota(w, force = true)
                 if (code == "usage-terbuka") {
                     handler.postDelayed({ captureQuota(w, force = true) }, 2500)
                     usageMode = false
-                } else handler.postDelayed(this, 3000)
+                } else handler.postDelayed(this, delay)
             }
         }
     }
     private fun startUsageNav() {
         if (!usageMode) return
-        usageNavTries = 0
+        usageNavTries = 0; lastUsageCode = ""
         handler.removeCallbacks(usageNav)
         handler.postDelayed(usageNav, 1500)
     }
@@ -260,8 +272,17 @@ open class SlotActivity : Activity() {
         @JavascriptInterface fun fail(code: String) {
             runCatching {
                 if (!onMuseCached()) return
-                AppLog.add(applicationContext, "WARN", "avatar", accountId,
-                    "avatar gagal: " + code.replace(Regex("[^A-Za-z0-9.-]"), "").take(60))
+                val clean = code.replace(Regex("[^A-Za-z0-9.-]"), "").take(60)
+                val key = avatarFailKey(clean)
+                avatarFailStreak = if (key == avatarFailKey) avatarFailStreak + 1 else 1
+                avatarFailKey = key
+                if (avatarRetryDelayMs(avatarFailStreak) < 0) {
+                    avatarStopped = true
+                    handler.removeCallbacks(avatarRetry)
+                    AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                        "avatar berhenti ronde ini: $clean x$avatarFailStreak, coba lagi saat slot dibuka ulang")
+                } else AppLog.add(applicationContext, "WARN", "avatar", accountId,
+                    "avatar gagal: $clean")
             }.onFailure {
                 AppLog.add(applicationContext, "WARN", "avatar", accountId,
                     "avatar gagal: bridge-" + it.javaClass.simpleName)
@@ -272,7 +293,7 @@ open class SlotActivity : Activity() {
             runCatching {
                 if (!onMuseCached()) return
                 if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl)) {
-                    avatarTries = 0
+                    avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
                     AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
                 } else AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: data")
             }.onFailure {
@@ -307,7 +328,7 @@ open class SlotActivity : Activity() {
                             Avatars.saveBytes(applicationContext, accountId, bytes)
                         }
                     }.getOrDefault(false)
-                    if (ok) avatarTries = 0
+                    if (ok) { avatarTries = 0; avatarFailStreak = 0; avatarFailKey = "" }
                     AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
                 }
             }.onFailure {
@@ -632,7 +653,7 @@ open class SlotActivity : Activity() {
         root.addView(retry)
     }
 
-    private fun check(a: Account, f: Forwarder) {
+    private fun check(a: Account, f: Forwarder, attempt: Int = 0) {
         val port = f.port
         thread {
             val result = runCatching {
@@ -645,7 +666,17 @@ open class SlotActivity : Activity() {
             }
             runOnUiThread {
                 if (isDestroyed || f !== forwarder || f.blocked) return@runOnUiThread
-                result.exceptionOrNull()?.let { AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${it.javaClass.simpleName}") }
+                result.exceptionOrNull()?.let { e ->
+                    val cls = e.javaClass.simpleName
+                    if (proxyRetryable(cls) && attempt < 2) {
+                        AppLog.add(this, "WARN", "proxy", a.id,
+                            "cek exit: ${proxyErrorLabel(cls)}, coba lagi ${attempt + 1}/2")
+                        handler.postDelayed({ if (f === forwarder && !f.blocked) check(a, f, attempt + 1) },
+                            if (attempt == 0) 3_000L else 8_000L)
+                        return@runOnUiThread
+                    }
+                    AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${proxyErrorLabel(cls)}")
+                }
                 val exit = result.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
                 lastExit = exit
                 if (exit == null && unlockMode) { unlockStart(); return@runOnUiThread }

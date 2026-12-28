@@ -32,12 +32,16 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     val context = LocalContext.current
     var account by remember { mutableStateOf(start) }
     var level by remember { mutableStateOf("Semua") }
+    var category by remember { mutableStateOf("Semua") }
+    var query by remember { mutableStateOf("") }
+    var detail by remember { mutableStateOf(
+        context.getSharedPreferences("ui_list", 0).getBoolean("log_detail", false)) }
     var version by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val all = remember(version) { AppLog.read(context) }
-    val shown = all.filter { (account.isEmpty() || it.account == account) && (level == "Semua" || it.level == level) }
+    val shown = all.filter { logMatches(it, level, category, account, query, detail) }
     val names = accounts.associate { it.id to it.label }
     // Exported text uses short ids, because labels may contain e-mail addresses.
     // Ekspor/salin/bagikan: redaksi ulang sebagai lapis kedua.
@@ -58,7 +62,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text("‹ Kembali") }
             Column(Modifier.weight(1f)) {
                 Text("Log", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${shown.size} baris", style = MaterialTheme.typography.bodySmall,
+                Text("${shown.size} baris · ${AppLog.ROTATION_INFO}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box {
@@ -69,9 +73,18 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Filter 1 baris geser: level + kategori; cari + toggle detail ringkas.
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             listOf("Semua", "DEBUG", "INFO", "WARN", "ERROR").forEach { l -> Chip(l, level == l) { level = l } }
+            LOG_CATEGORIES.forEach { c -> Chip(c, category == c) { category = c } }
+            Chip(if (detail) "Detail ON" else "Detail", detail) {
+                detail = !detail
+                context.getSharedPreferences("ui_list", 0).edit().putBoolean("log_detail", detail).apply()
+            }
         }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            label = { Text("Cari log") }, singleLine = true)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton({ version++ }, Modifier.heightIn(min = 48.dp)) { Text("Muat ulang") }
             TextButton({
@@ -120,7 +133,10 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 InfoPill(line.level, accent)
-                                Text("${line.time} · ${line.tag} · ${names[line.account] ?: line.account.take(8)}",
+                                Text((if (detail) line.time else line.time.take(16)) +
+                                    " · ${line.tag} · " +
+                                    (if (detail) line.account.take(8)
+                                     else names[line.account] ?: line.account.take(8)),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }

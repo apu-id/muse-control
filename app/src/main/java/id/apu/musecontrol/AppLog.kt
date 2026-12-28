@@ -20,12 +20,15 @@ fun redact(text: String): String = text
     .replace(Regex("(?i)(password|passwd|pass|token(?!Len)|login(?!Len)|cookie|otp|secret|authorization|session|sid|api[_-]?key|access[_-]?token|refresh[_-]?token) ?[=:].*"), "$1=***")
     .replace(Regex("[A-Za-z0-9_+/=.\\-]{32,}"), "***")
     .replace(Regex("\\b\\d{6,8}\\b"), "***")
+    // IP pribadi/publik tidak masuk log detail.
+    .replace(Regex("\\b\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?\\b"), "***")
 
 data class LogLine(val time: String, val level: String, val tag: String, val account: String, val message: String)
 
 /** Shared by all processes. Two files of at most MAX bytes each. */
 object AppLog {
-    private const val MAX = 256 * 1024
+    const val MAX = 256 * 1024
+    const val ROTATION_INFO = "maks 2 file x 256 KB (app.log + app.log.1), file lama tertimpa saat rotasi"
     private fun current(c: Context) = File(c.filesDir, "app.log")
     private fun old(c: Context) = File(c.filesDir, "app.log.1")
 
@@ -33,13 +36,19 @@ object AppLog {
     fun <T> locked(c: Context, block: () -> T): T =
         RandomAccessFile(File(c.filesDir, "log.lock"), "rw").use { f -> f.channel.lock().use { block() } }
 
+    @Volatile private var lastKey = ""
+    @Volatile private var lastAt = 0L
     fun add(c: Context, level: String, tag: String, account: String, message: String) {
-        // Logging must never break the app.
+        // Dedup: onPageFinished dobel host sama <2 dtk = satu baris.
+        val key = "$level|$tag|$account|$message"
+        val nowMs = System.currentTimeMillis()
+        if (key == lastKey && nowMs - lastAt < 2_000) return
+        lastKey = key; lastAt = nowMs
         runCatching {
             locked(c) {
                 val f = current(c)
                 if (f.length() > MAX) { old(c).delete(); f.renameTo(old(c)) }
-                val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS"))
                 current(c).appendText("$time\t$level\t$tag\t${account.ifEmpty { "-" }}\t${redact(message)}\n")
             }
         }
