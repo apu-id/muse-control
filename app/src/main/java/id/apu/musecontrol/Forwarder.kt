@@ -11,7 +11,24 @@ import java.net.Socket
 import kotlin.concurrent.thread
 
 /** Loopback CONNECT proxy that only ever dials the upstream proxy (fail-closed). */
-class Forwarder(private val a: Account, private val onError: (String) -> Unit = {}) {
+class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch: (Int) -> Unit = {}) {
+    private val proxies = listOfNotNull(ProxySpec(a.type, a.host, a.port, a.user, a.pass),
+        parseProxy(a.backup)?.takeIf { it.type != "none" && !a.strict })
+    private val failover = Failover(proxies.size, onSwitch)
+    val onBackup: Boolean get() = failover.active == 1
+    @Volatile var blocked = false
+        private set
+    private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+
+    /** Opens a test tunnel through the primary proxy. Blocking. */
+    fun healthy(): Boolean = runCatching { dial(proxies[failover.active], "ipinfo.io", 443).close() }.isSuccess
+
+    /** Refuses every new request and cuts the existing ones. Cannot be undone. */
+    fun block() {
+        blocked = true
+        synchronized(sockets) { sockets.toList() }.forEach { runCatching { it.close() } }
+    }
+
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
 
@@ -26,16 +43,18 @@ class Forwarder(private val a: Account, private val onError: (String) -> Unit = 
 
     private fun handle(client: Socket) {
         var up: Socket? = null
+        sockets.add(client)
         try {
+            require(!blocked)
             val head = readHead(client.getInputStream()).substringBefore("\r\n").split(" ")
             // Plain HTTP is refused; only HTTPS tunnels are allowed.
             require(head[0] == "CONNECT")
             val host = head[1].substringBeforeLast(":").removePrefix("[").removeSuffix("]")
             val port = head[1].substringAfterLast(":").toInt()
-            val s = Socket().also { up = it }
-            s.connect(InetSocketAddress(a.host, a.port), 15000)
-            s.soTimeout = 15000
-            if (a.type == "socks5") socks(s, host, port) else http(s, head[1])
+            val s = failover.run(
+                { n -> runCatching { dial(proxies[n], "ipinfo.io", 443).close() }.isSuccess },
+                { n -> dial(proxies[n], host, port) }).also { up = it; sockets.add(it) }
+            require(!blocked)
             s.soTimeout = 0
             client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
             thread(isDaemon = true) { pipe(s, client) }
@@ -45,6 +64,23 @@ class Forwarder(private val a: Account, private val onError: (String) -> Unit = 
             runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray()) }
             runCatching { client.close() }
             runCatching { up?.close() }
+        } finally {
+            sockets.remove(client)
+            up?.let { sockets.remove(it) }
+        }
+    }
+
+    private fun dial(p: ProxySpec, host: String, port: Int): Socket {
+        val s = Socket()
+        try {
+            s.connect(InetSocketAddress(p.host, p.port), 8000)
+            s.soTimeout = 8000
+            if (p.type == "socks5") socks(s, p, host, port)
+            else http(s, p, if (':' in host) "[$host]:$port" else "$host:$port")
+            return s
+        } catch (e: Exception) {
+            runCatching { s.close() }
+            throw e
         }
     }
 
@@ -58,14 +94,14 @@ class Forwarder(private val a: Account, private val onError: (String) -> Unit = 
         return sb.toString()
     }
 
-    private fun http(s: Socket, target: String) {
+    private fun http(s: Socket, a: ProxySpec, target: String) {
         val auth = if (a.user.isEmpty()) "" else "Proxy-Authorization: Basic " +
             Base64.encodeToString("${a.user}:${a.pass}".toByteArray(), Base64.NO_WRAP) + "\r\n"
         s.getOutputStream().write("CONNECT $target HTTP/1.1\r\nHost: $target\r\n$auth\r\n".toByteArray())
         require(readHead(s.getInputStream()).substringBefore("\r\n").split(" ")[1] == "200")
     }
 
-    private fun socks(s: Socket, host: String, port: Int) {
+    private fun socks(s: Socket, a: ProxySpec, host: String, port: Int) {
         val i = DataInputStream(s.getInputStream())
         val o: OutputStream = s.getOutputStream()
         val method = if (a.user.isEmpty()) 0 else 2

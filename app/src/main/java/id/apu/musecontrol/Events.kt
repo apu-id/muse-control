@@ -25,7 +25,7 @@ object Events {
             "status" -> AppLog.add(c, if (value == "Hidup") "INFO" else "WARN", "sesi", id, "status $value")
             "approve" -> AppLog.add(c, "INFO", "approve", id, "kartu approval diklik otomatis")
             "cookie" -> AppLog.add(c, if (value.startsWith("Gagal")) "ERROR" else "INFO", "sesi", id, value)
-            "exit" -> AppLog.add(c, if (value == "proxy gagal") "ERROR" else "INFO", "proxy", id,
+            "exit" -> AppLog.add(c, if (value == "proxy gagal" || value == "diblokir") "ERROR" else "INFO", "proxy", id,
                 if (value == "proxy gagal") value else "exit $value")
         }
     }

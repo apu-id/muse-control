@@ -51,7 +51,7 @@ object Slots {
         }
         AppLog.add(context, "INFO", "slot", a.id, "buka slot $slot " + if (reuse) "(pakai ulang)" else "(baru)")
         used[slot] = data
-        val intent = Intent(context, classes[slot]).putExtra("account", data)
+        val intent = Intent(context, classes[slot]).putExtra("account", Account(a.id, a.label).json().toString())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (!reuse) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         Handler(Looper.getMainLooper()).postDelayed({ context.startActivity(intent) }, if (reuse) 0L else 300L)

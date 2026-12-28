@@ -6,6 +6,11 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.LocalView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import org.json.JSONArray
@@ -69,8 +74,10 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize()) {
                     if (locked) Column(Modifier.systemBarsPadding().padding(16.dp)) {
                         Button({ unlock() }) { Text("Buka kunci") }
-                    } else if (logFor != null) LogPanel(store.load(), logFor!!) { logFor = null }
-                    else Main(store)
+                    } else Crossfade(logFor, label = "screen") { account ->
+                        if (account != null) LogPanel(store.load(), account) { logFor = null }
+                        else Main(store)
+                    }
                 }
             }
         }
@@ -127,6 +134,10 @@ class MainActivity : ComponentActivity() {
         val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { transfer(it, true) }
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { transfer(it, false) }
 
+        val view = LocalView.current
+        var byRecent by remember { mutableStateOf(false) }
+        var statusFilter by remember { mutableStateOf<String?>(null) }
+        val statuses = events.filter { it[2] == "status" }.associate { it[1] to it[3] }
         var showAdd by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
         Column(Modifier.systemBarsPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
@@ -140,10 +151,11 @@ class MainActivity : ComponentActivity() {
             }
             if (message.isNotEmpty()) Text(message, color = MaterialTheme.colorScheme.primary)
 
-            if (showAdd) Card(Modifier.fillMaxWidth()) {
+            AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
                     OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = MaskProxyPassword,
                         label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("socks5://user:pass@host:port") })
                     Button({
                         val p = parseProxy(proxy.trim())
@@ -155,9 +167,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }) { Text("Simpan akun") }
                 }
-            }
+            } }
 
-            if (showSettings) Card(Modifier.fillMaxWidth()) {
+            AnimatedVisibility(showSettings) { Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val auto = remember(tick) { flag("auto_on").exists() }
                     val lock = remember(tick) { flag("lock").exists() }
@@ -183,7 +195,7 @@ class MainActivity : ComponentActivity() {
                     if (log.isEmpty()) Text("Belum ada", style = MaterialTheme.typography.bodySmall)
                     log.forEach { Text("${it[0]}  ${it[3]}", style = MaterialTheme.typography.bodySmall) }
                 }
-            }
+            } }
 
             if (list.isEmpty()) Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -195,15 +207,31 @@ class MainActivity : ComponentActivity() {
                 Row { listOf("Semua", "Utama", "Farm", "Bebas").forEach { g -> Chip(g, filter == g) { filter = g } } }
             }
 
-            val shown = list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) }
+            if (list.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                listOf("Hidup", "Mati", "Captcha").forEach { s ->
+                    Chip("$s ${list.count { statuses[it.id] == s }}", statusFilter == s) {
+                        view.tick(); statusFilter = if (statusFilter == s) null else s
+                    }
+                }
+                Chip("Terakhir dibuka", byRecent) { view.tick(); byRecent = !byRecent }
+            }
+            val shown = list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) &&
+                    (statusFilter == null || statuses[it.id] == statusFilter) }
+                .sortedByDescending { if (byRecent) Recent.at(this@MainActivity, it.id) else 0L }
                 .sortedByDescending { it.pinned }
-            if (list.isNotEmpty() && shown.isEmpty()) Text("Tidak ada akun yang cocok")
+            if (list.isNotEmpty() && shown.isEmpty()) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Tidak ada akun yang cocok")
+                    TextButton({ query = ""; filter = "Semua"; statusFilter = null }) { Text("Hapus filter") }
+                }
+            }
             shown.forEach { a ->
                 fun last(kind: String) = events.lastOrNull { it[1] == a.id && it[2] == kind }
                 val status = last("status")
                 val exit = last("exit")
                 val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
-                Card(Modifier.fillMaxWidth().clickable { Slots.open(this@MainActivity, a) }) {
+                key(a.id) { Card(Modifier.fillMaxWidth().animateContentSize().clickable {
+                    view.tick(); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a) }) {
                     Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -213,14 +241,15 @@ class MainActivity : ComponentActivity() {
                             }
                             TextButton({ editing = a }) { Text("Atur") }
                         }
-                        Text("● " + (status?.let { "${it[3]} · ${it[0]}" } ?: "Belum dicek"), color = statusColor(status?.get(3)))
+                        StatusLine(status?.get(3), status?.let { "${it[3]} · ${it[0]}" } ?: "Belum dicek")
                         Text(if (a.type == "none") "Exit: tanpa proxy"
                             else "Exit: " + (exit?.let { "${it[3]} · ${it[0]}" } ?: "belum dicek"))
                         Text("Kuota (manual): ${if (a.quota.isEmpty()) "-" else a.quota + "%"} · reset ${a.reset.ifEmpty { "-" }}")
+                        if (a.strict) Text("Mode ketat: tolak jika exit gagal")
                         if (due) Text("Jadwal reset sudah lewat", color = MaterialTheme.colorScheme.error)
                         last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall) }
                     }
-                }
+                } }
             }
         }
 
@@ -232,6 +261,9 @@ class MainActivity : ComponentActivity() {
             var pinned by remember(a.id) { mutableStateOf(a.pinned) }
             var newProxy by remember(a.id) { mutableStateOf("") }
             var proxyError by remember(a.id) { mutableStateOf(false) }
+            var newBackup by remember(a.id) { mutableStateOf("") }
+            var backupError by remember(a.id) { mutableStateOf(false) }
+            var strict by remember(a.id) { mutableStateOf(a.strict) }
             val auto = remember(tick) { flag("auto_${a.id}").exists() }
             AlertDialog(onDismissRequest = { editing = null },
                 title = { Text(a.label) },
@@ -241,8 +273,19 @@ class MainActivity : ComponentActivity() {
                         Text("Proxy saat ini: " + if (a.type == "none") "tanpa" else "${a.type}://${a.host}:${a.port}" +
                             if (a.user.isEmpty()) "" else " (pakai login)")
                         OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = true,
+                            visualTransformation = MaskProxyPassword,
                             label = { Text("Proxy baru") },
                             supportingText = { Text(if (proxyError) "Format salah" else "Kosong = tetap, - = tanpa proxy") })
+                        val spare = parseProxy(a.backup)?.takeIf { it.type != "none" }
+                        Text("Cadangan saat ini: " + (spare?.let { "${it.type}://${it.host}:${it.port}" } ?: "tidak ada"))
+                        OutlinedTextField(newBackup, { newBackup = it; backupError = false }, isError = backupError, singleLine = true,
+                            visualTransformation = MaskProxyPassword, label = { Text("Proxy cadangan baru") },
+                            supportingText = { Text(if (backupError) "Format salah atau belum ada proxy utama" else "Kosong = tetap, - = hapus") })
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Tolak jika exit gagal", Modifier.weight(1f)); Switch(strict, { strict = it })
+                        }
+                        if (strict) Text("Proxy cadangan tidak dipakai. Akun tanpa proxy ditolak.",
+                            style = MaterialTheme.typography.bodySmall)
                         Row {
                             listOf("Utama", "Farm", "Bebas").forEach { g ->
                                 TextButton({ group = g }) { Text(if (group == g) "[$g]" else g) }
@@ -263,11 +306,15 @@ class MainActivity : ComponentActivity() {
                 },
                 confirmButton = {
                     TextButton(save@{
-                        val edited = editProxy(a, newProxy)
-                        if (edited == null) { proxyError = true; return@save }
-                        val changed = edited != a
+                        val primary = editProxy(a, newProxy)
+                        if (primary == null) { proxyError = true; return@save }
+                        // Removing the primary also removes the backup.
+                        val edited = if (primary.type == "none" && newBackup.trim() in listOf("", "-")) primary
+                            else editBackup(primary, newBackup)
+                        if (edited == null) { backupError = true; return@save }
+                        val changed = edited != a || strict != a.strict
                         update(list.map { if (it.id == a.id) it.copy(type = edited.type, host = edited.host, port = edited.port,
-                            user = edited.user, pass = edited.pass, label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
+                            user = edited.user, pass = edited.pass, backup = edited.backup, strict = strict, label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
                             quota = quota.trim(), reset = reset.trim()) else it })
                         if (changed) {
                             Slots.stop(this@MainActivity, a.id)

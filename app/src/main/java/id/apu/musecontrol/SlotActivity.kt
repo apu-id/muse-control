@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
@@ -27,6 +28,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val HOME = "https://muse.ai/"
 private const val IP_CHECK = "https://ipinfo.io/json"
@@ -95,52 +97,151 @@ open class SlotActivity : Activity() {
         if (a == null) { finish(); return }
         accountId = a.id
         accountLabel = a.label
+        account = a
         // Must run before any WebView or CookieManager use in this process.
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
         AppLog.add(this, "DEBUG", "slot", a.id, "proses slot siap")
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
         status = TextView(this).apply { text = a.label; setPadding(24, 8, 24, 8) }
         val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(16, 0, 16, 0) }
-        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Akun"; setOnClickListener { home() } })
-        bar.addView(status)
+        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Akun"; setOnClickListener { tick(); home() } })
+        bar.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = "↻"
+            contentDescription = "Muat ulang halaman"
+            setOnClickListener { tick(); web?.reload() }
+        })
         root.addView(bar)
         setContentView(root)
-        if (a.type == "none") { load(a); return }
+        if (a.type == "none") {
+            if (a.strict) blockExit("akun tanpa proxy") else load(a)
+            return
+        }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             AppLog.add(this, "ERROR", "proxy", a.id, "WebView tidak mendukung proxy aman, halaman diblokir")
             status.text = "Diblokir: WebView HP ini tidak mendukung proxy yang aman"
             return
         }
-        status.text = "Mengecek proxy..."
-        val f = Forwarder(a) { AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it") }.apply { start() }
-        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy ${a.type}")
-        val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
-        ProxyController.getInstance().setProxyOverride(config, mainExecutor) { check(a, f.port) }
+        connect(a)
     }
 
-    private fun check(a: Account, port: Int) {
+    private lateinit var account: Account
+    private var forwarder: Forwarder? = null
+    private var retry: Button? = null
+    private val probing = AtomicBoolean(false)
+
+    private var placeholder: android.view.View? = null
+
+    private fun showSkeleton(show: Boolean) {
+        placeholder?.let { root.removeView(it) }
+        placeholder = null
+        if (show) placeholder = skeleton(this).also { root.addView(it, LinearLayout.LayoutParams(-1, 0, 1f)) }
+    }
+
+    // Reads progress only; does not touch how the page loads.
+    private fun trackProgress(w: WebView) {
+        val line = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        root.addView(line, 1, LinearLayout.LayoutParams(-1, (3 * resources.displayMetrics.density).toInt()))
+        val poll = object : Runnable {
+            override fun run() {
+                if (web !== w) { root.removeView(line); return }
+                line.progress = w.progress
+                line.visibility = if (w.progress < 100) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                handler.postDelayed(this, if (w.progress < 100) 200L else 1000L)
+            }
+        }
+        handler.post(poll)
+    }
+
+    private fun connect(a: Account) {
+        showSkeleton(true)
+        retry?.let { root.removeView(it) }
+        retry = null
+        status.text = "Mengecek proxy..."
+        val f = Forwarder(a,
+            {
+                AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it")
+                if (a.strict) runOnUiThread { probeExit() }
+            },
+            { n ->
+                AppLog.add(applicationContext, "WARN", "proxy", a.id,
+                    "exit pindah ke proxy " + if (n == 1) "cadangan" else "utama")
+                // After the page is up, look up and record the new exit.
+                runOnUiThread { val current = forwarder; if (web != null && current != null) check(a, current) }
+            })
+        forwarder = f
+        f.start()
+        AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy ${a.type}")
+        val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
+        ProxyController.getInstance().setProxyOverride(config, mainExecutor) { check(a, f) }
+    }
+
+    /** Strict mode: two failed probes in a row block the page. */
+    private fun probeExit() {
+        val f = forwarder ?: return
+        if (f.blocked || !probing.compareAndSet(false, true)) return
+        thread {
+            val dead = !f.healthy() && !f.healthy()
+            probing.set(false)
+            if (dead) runOnUiThread { if (f === forwarder && !f.blocked) blockExit("proxy tidak bisa dipakai") }
+        }
+    }
+
+    private val health = object : Runnable {
+        override fun run() {
+            if (web == null) return
+            probeExit()
+            handler.postDelayed(this, 30000)
+        }
+    }
+
+    private fun blockExit(reason: String) {
+        showSkeleton(false)
+        root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        forwarder?.block()
+        handler.removeCallbacks(watch)
+        handler.removeCallbacks(approve)
+        handler.removeCallbacks(health)
+        web?.let { it.stopLoading(); root.removeView(it); it.destroy() }
+        web = null
+        AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
+        Events.add(this, accountId, "exit", "diblokir")
+        status.text = "Diblokir: $reason"
+        if (account.type != "none") showRetry()
+    }
+
+    private fun showRetry() {
+        if (retry != null) return
+        retry = Button(this).apply { text = "Coba lagi"; setOnClickListener { connect(account) } }
+        root.addView(retry)
+    }
+
+    private fun check(a: Account, f: Forwarder) {
+        val port = f.port
         thread {
             val result = runCatching {
                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
                 val c = URL(IP_CHECK).openConnection(proxy)
-                c.connectTimeout = 20000
-                c.readTimeout = 20000
+                c.connectTimeout = 45000
+                c.readTimeout = 45000
                 val o = JSONObject(c.getInputStream().bufferedReader().readText())
                 o.getString("country") + " / " + o.optString("city")
             }
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed || f !== forwarder || f.blocked) return@runOnUiThread
                 result.exceptionOrNull()?.let { AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${it.javaClass.simpleName}") }
-                val exit = result.getOrNull()
+                val exit = result.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
+                if (exit == null && a.strict) { blockExit("cek exit gagal"); return@runOnUiThread }
                 Events.add(this, a.id, "exit", exit ?: "proxy gagal")
-                if (exit == null) status.text = "Proxy mati: halaman tidak dimuat"
-                else { status.text = "${a.label} | exit: $exit"; load(a) }
+                if (exit == null) { showSkeleton(false); status.text = "Proxy mati: halaman tidak dimuat"; if (web == null) showRetry() }
+                else { status.text = "${a.label} | exit: $exit"; if (web == null) load(a) }
             }
         }
     }
 
     private fun load(a: Account) {
+        showSkeleton(false)
         val w = WebView(this)
         web = w
         w.settings.javaScriptEnabled = true
@@ -171,12 +272,15 @@ open class SlotActivity : Activity() {
             }
         }
         root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
+        trackProgress(w)
         applyCookies(a.id)
         w.loadUrl(HOME)
         handler.removeCallbacks(approve)
         handler.postDelayed(approve, 5000)
         handler.removeCallbacks(watch)
         handler.postDelayed(watch, 6000)
+        handler.removeCallbacks(health)
+        if (a.strict) handler.postDelayed(health, 30000)
     }
 
     private fun applyCookies(id: String) {
@@ -197,6 +301,6 @@ open class SlotActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
-    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000) }
-    override fun onPause() { handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000); handler.removeCallbacks(health); if (web != null && account.strict) handler.post(health) }
+    override fun onPause() { handler.removeCallbacks(health); handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
 }

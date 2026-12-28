@@ -84,7 +84,17 @@ fun editProxy(a: Account, input: String): Account? {
     val text = input.trim()
     if (text.isEmpty()) return a
     val p = (if (text == "-") ProxySpec("none") else parseProxy(text)) ?: return null
-    return a.copy(type = p.type, host = p.host, port = p.port, user = p.user, pass = p.pass)
+    return a.copy(type = p.type, host = p.host, port = p.port, user = p.user, pass = p.pass,
+        backup = if (p.type == "none") "" else a.backup)
+}
+
+/** Same input rules as editProxy. A backup needs a primary proxy. */
+fun editBackup(a: Account, input: String): Account? {
+    val text = input.trim()
+    if (text.isEmpty()) return a
+    if (text == "-") return a.copy(backup = "")
+    val p = parseProxy(text) ?: return null
+    return if (a.type == "none" || p.type == "none") null else a.copy(backup = text)
 }
 
 /** Returns "Mati", "Hidup" or "Belum dicek". Alive needs positive evidence. */
