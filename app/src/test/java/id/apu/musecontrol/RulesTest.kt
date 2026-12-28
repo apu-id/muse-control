@@ -26,6 +26,7 @@ class RulesTest {
         assertTrue(compareVersions("0.7.0.0.2-beta", "0.7.0.0.1-beta") > 0)
         assertTrue(compareVersions("0.7.0.0.3-beta", "0.7.0.0.2-beta") > 0)
         assertTrue(compareVersions("0.7.0.0.4-beta", "0.7.0.0.3-beta") > 0)
+        assertTrue(compareVersions("0.7.0.0.5-beta", "0.7.0.0.4-beta") > 0)
     }
 
     @Test fun updaterAntiDowngradeDanSha() {
@@ -317,5 +318,34 @@ class RulesTest {
         val a = Account("id", "x", "wss", "jp.example", 443, "", tok)
         val b = editBackup(a, " wss://jp.example/ws?k=$tok. ")!!
         assertEquals(tok, parseProxy(b.backup)!!.pass)
+    }
+
+    @Test fun retryAvatarQuotaProxyDanLogDetail() {
+        // Avatar: backoff naik, streak 3 berhenti.
+        assertEquals(8_000L, avatarRetryDelayMs(0))
+        assertTrue(avatarRetryDelayMs(2) > avatarRetryDelayMs(1))
+        assertTrue(avatarRetryDelayMs(3) < 0)
+        assertEquals("host-salah", avatarFailKey("host-salah-"))
+        assertEquals("kandidat-0", avatarFailKey("kandidat-0-img0-vid0"))
+        // Quota nav maks 6 percobaan.
+        assertTrue(usageNavDelayMs(0) > 0); assertTrue(usageNavDelayMs(6) < 0)
+        assertTrue(quotaReasonLabel("settings-tidak-ketemu").contains("manual"))
+        // Proxy DNS/SSL retryable + label jujur tanpa IP.
+        assertTrue(proxyRetryable("UnknownHostException"))
+        assertTrue(proxyRetryable("SSLHandshakeException"))
+        assertFalse(proxyRetryable("IllegalArgumentException"))
+        assertTrue(proxyErrorLabel("UnknownHostException").contains("DNS"))
+        // Log detail: ringkas sembunyikan DEBUG, filter kategori/cari/akun.
+        val dbg = LogLine("2026-12-28 21:35:53.123", "DEBUG", "avatar", "abc", "gagal kandidat")
+        val wrn = LogLine("2026-12-28 21:35:53.123", "WARN", "quota", "abc", "settings tidak ketemu")
+        assertFalse(logMatches(dbg, "Semua", "Semua", "", "", detail = false))
+        assertTrue(logMatches(dbg, "DEBUG", "avatar", "abc", "kandidat", detail = true))
+        assertFalse(logMatches(wrn, "Semua", "avatar", "", "", detail = true))
+        assertTrue(logMatches(wrn, "WARN", "quota", "", "settings", detail = false))
+        assertTrue(LOG_CATEGORIES.containsAll(listOf("slot","proxy","avatar","quota","unlock","halaman","sesi")))
+        // Redaksi detail: IP, email, token, cookie tidak lolos.
+        val r = redact("gagal 10.0.0.5:443 user@mail.com token=rahasia123456 Cookie: session=abc")
+        assertFalse(r.contains("10.0.0.5")); assertFalse(r.contains("user@mail.com"))
+        assertFalse(r.contains("rahasia")); assertFalse(r.contains("session=abc"))
     }
 }
