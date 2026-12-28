@@ -2,6 +2,8 @@ package id.apu.musecontrol
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -18,6 +20,18 @@ import android.webkit.WebView
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.PermissionRequest
+import android.webkit.GeolocationPermissions
+import android.webkit.ValueCallback
+import android.webkit.URLUtil
+import android.Manifest
+import android.app.AlertDialog
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.provider.Settings
+import android.content.pm.PackageManager
+import android.widget.Toast
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -34,9 +48,28 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ConcurrentHashMap
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.media.ExifInterface
+import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import android.os.StatFs
+import android.os.Environment
+import android.view.View
+import android.view.WindowManager
+import java.io.IOException
 
 private const val HOME = "https://muse.ai/"
 private const val IP_CHECK = "https://ipinfo.io/json"
@@ -98,6 +131,38 @@ open class SlotActivity : Activity() {
     private var pageReadyAt = 0L
     private var firstPaintLogged = false
     private var resumed = false
+    private data class PendingPerm(val request: PermissionRequest,
+        val resources: Array<String>, val accountId: String, val accountLabel: String,
+        val epoch: Int = 0)
+    private val permQueue = ArrayDeque<PendingPerm>()
+    private var permDialogActive = false
+    private var activePerm: PendingPerm? = null
+    private var permDialog: AlertDialog? = null
+    // Loop4: auto-stop background menaikkan epoch; grant dialog
+    // lama sesudahnya kalah race, tidak menghidupkan mic/kamera.
+    private var mediaEpoch = 0
+    private var mediaIndicator: TextView? = null
+    private val grantedMedia = mutableSetOf<String>()
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var fileCallbackAccountId = ""
+    private var fileCallbackAccountLabel = ""
+    private data class DownloadJob(val id: Int, val url: String, val ua: String?,
+        val cd: String?, val mime: String?, val accountId: String, val label: String)
+    private val downloadCancel = ConcurrentHashMap<Int, AtomicBoolean>()
+    private val downloadJobs = ConcurrentHashMap<Int, DownloadJob>()
+    private var downloadReceiver: BroadcastReceiver? = null
+    // Loop3: picker/izin/pengaturan eksternal bukan background beneran.
+    private var expectingExternal = false
+    private var suaraSaja = false
+    private val mediaWatch = object : Runnable {
+        override fun run() {
+            if (grantedMedia.isNotEmpty()) {
+                refreshMediaPermissions(); updateMediaIndicator()
+                handler.postDelayed(this, 5000)
+            }
+        }
+    }
+    companion object { private val downloadSlots = Semaphore(2) }
 
     private val approve = object : Runnable {
         override fun run() {
@@ -115,6 +180,447 @@ open class SlotActivity : Activity() {
     private fun setTaskTitle(text: String) {
         runCatching { setTaskDescription(
             ActivityManager.TaskDescription(text)) }
+    }
+
+    private fun museOrigin(origin: String?): Boolean {
+        val u = Uri.parse(origin ?: return false)
+        return u.scheme == "https" && (u.host == "muse.ai" || u.host?.endsWith(".muse.ai") == true)
+    }
+    private fun permLabel(resources: Array<String>): String = resources.map {
+        if (it == PermissionRequest.RESOURCE_AUDIO_CAPTURE) "mikrofon" else "kamera"
+    }.distinct().joinToString(" + ")
+    /** Rute suara sekarang, ditampilkan apa adanya (tidak dipaksa
+     *  pindah): Bluetooth > headset kabel > speaker. */
+    private fun audioRouteLabel(): String = runCatching {
+        val am = getSystemService(AudioManager::class.java)
+        val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        when {
+            outs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } -> "Bluetooth"
+            outs.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET } -> "headset"
+            am.isSpeakerphoneOn -> "speaker"
+            else -> "speaker/earpiece HP"
+        }
+    }.getOrDefault("tidak terbaca")
+    private fun updateMediaIndicator() {
+        val relay = if (::account.isInitialized && account.type != "none") " · relay" else ""
+        val route = if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in grantedMedia)
+            " · suara ${audioRouteLabel()}" else ""
+        val labels = grantedMedia.map {
+            (if (it == PermissionRequest.RESOURCE_AUDIO_CAPTURE) "● Mic " else "● Kamera ") +
+                accountLabel + relay + route
+        }
+        mediaIndicator?.apply {
+            text = labels.joinToString(" ")
+            visibility = if (labels.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+            contentDescription = if (labels.isEmpty()) "" else
+                "${labels.joinToString(" dan ")} diizinkan untuk akun $accountLabel"
+        }
+    }
+    private fun refreshMediaPermissions() {
+        val revoked = grantedMedia.filter { r ->
+            val perm = if (r == PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                Manifest.permission.RECORD_AUDIO else Manifest.permission.CAMERA
+            checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED }
+        if (revoked.isEmpty()) return
+        grantedMedia.removeAll(revoked.toSet()); updateMediaIndicator()
+        // Cabut di tengah sesi: track halaman dihentikan sekarang,
+        // bukan indikator doang yang turun sementara call jalan terus.
+        stopMediaTracks()
+        AppLog.add(this, "WARN", "izin", accountId,
+            "izin ${permLabel(revoked.toTypedArray())} dicabut di luar untuk akun $accountLabel, turun tenang")
+        Toast.makeText(this,
+            "Izin ${permLabel(revoked.toTypedArray())} akun $accountLabel dicabut, call berhenti. Akun tetap bisa dipakai.",
+            Toast.LENGTH_LONG).show()
+    }
+    private fun grantPerm(pending: PendingPerm, resources: Array<String>) {
+        // Izin per-app tidak kebawa: grant WebView hanya akun peminta ini.
+        if (pending.accountId != accountId || pending.epoch != mediaEpoch) {
+            denyPerm(pending, false); return }
+        if (resources.isEmpty()) { denyPerm(pending, true); return }
+        pending.request.grant(resources)
+        grantedMedia.addAll(resources); updateMediaIndicator()
+        handler.removeCallbacks(mediaWatch); handler.postDelayed(mediaWatch, 5000)
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources)
+            AppLog.add(this, "INFO", "izin", pending.accountId,
+                "rute suara akun ${pending.accountLabel}: ${audioRouteLabel()}")
+        AppLog.add(this, "INFO", "izin", pending.accountId,
+            "${permLabel(resources)} muse.ai diizinkan untuk akun ${pending.accountLabel}")
+        finishPermDialog()
+    }
+    private fun stopMediaTracks() {
+        web?.evaluateJavascript(
+            "document.querySelectorAll('video,audio').forEach(m=>{" +
+            "try{m.srcObject&&m.srcObject.getTracks().forEach(t=>t.stop())}catch(e){}" +
+            "try{m.pause()}catch(e){}})", null)
+    }
+    /** Background beneran: kamera/mik berhenti, indikator bersih.
+     *  Balik foreground user mulai call lagi dari halaman. */
+    private fun stopMediaForBackground() {
+        mediaEpoch++
+        // Dialog izin yang masih antre/terbuka kalah dari auto-stop:
+        // ditolak + ditutup, bukan grant sesudah balik foreground.
+        permQueue.forEach { runCatching { it.request.deny() } }
+        permQueue.clear()
+        activePerm?.let { runCatching { it.request.deny() } }
+        activePerm = null; permDialogActive = false
+        permDialog?.dismiss(); permDialog = null
+        if (grantedMedia.isEmpty()) return
+        val labels = permLabel(grantedMedia.toTypedArray())
+        stopMediaTracks(); grantedMedia.clear(); updateMediaIndicator()
+        handler.removeCallbacks(mediaWatch)
+        AppLog.add(this, "INFO", "izin", accountId,
+            "$labels akun $accountLabel dihentikan saat background")
+        Toast.makeText(this,
+            "$labels akun $accountLabel berhenti di background. Mulai lagi dari call.",
+            Toast.LENGTH_LONG).show()
+    }
+    private fun denyPerm(pending: PendingPerm, offerSettings: Boolean) {
+        runCatching { pending.request.deny() }
+        AppLog.add(this, "WARN", "izin", pending.accountId,
+            "${permLabel(pending.resources)} ditolak untuk akun ${pending.accountLabel}")
+        if (!offerSettings || isDestroyed || isFinishing) { finishPermDialog(); return }
+        AlertDialog.Builder(this)
+            .setTitle("Izin ${permLabel(pending.resources)} belum aktif")
+            .setMessage("Akun ${pending.accountLabel} tetap bisa dipakai tanpa izin ini. " +
+                "Kalau mau call, aktifkan izin Muse Control di Pengaturan Android, lalu coba lagi.")
+            .setPositiveButton("Buka Pengaturan") { _, _ ->
+                expectingExternal = true; runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName"))) }
+                finishPermDialog()
+            }
+            .setNegativeButton("Nanti") { _, _ -> finishPermDialog() }
+            .setOnCancelListener { finishPermDialog() }
+            .show()
+    }
+    private fun finishPermDialog() {
+        permDialogActive = false; activePerm = null; permDialog = null
+        handler.post { processPermQueue() }
+    }
+    private fun processPermQueue() {
+        if (permDialogActive || isDestroyed || isFinishing) return
+        val pending = permQueue.removeFirstOrNull() ?: return
+        permDialogActive = true; activePerm = pending
+        val missing = pending.resources.mapNotNull { r -> when (r) {
+            PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+            else -> null } }.filter {
+                checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+            }.toTypedArray()
+        val wantedNow = if (suaraSaja) pending.resources.filter {
+            it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()
+            else pending.resources
+        val missingNow = missing.filter { perm ->
+            wantedNow.any { r -> perm == when (r) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+                else -> Manifest.permission.CAMERA } } }.toTypedArray()
+        if (missingNow.isEmpty()) { suaraSaja = false; grantPerm(pending, wantedNow); return }
+        // Izin hanya pas dibutuhkan, penjelasan menyebut akun asal dulu.
+        // Tolak kamera tidak membunuh suara: ada jalan "Suara saja".
+        val both = pending.resources.size > 1
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Izinkan ${permLabel(pending.resources)}?")
+            .setMessage("muse.ai akun ${pending.accountLabel} meminta ${permLabel(pending.resources)} " +
+                "untuk call. Izin Android berlaku untuk Muse Control, tapi hanya diteruskan " +
+                "ke muse.ai akun ini saat diminta. Lokasi tetap ditolak." +
+                if (both) " Kamera boleh ditolak, suara tetap jalan." else "")
+            .setPositiveButton(if (both) "Keduanya" else "Lanjut") { _, _ ->
+                suaraSaja = false; expectingExternal = true
+                requestPermissions(missing, 4101) }
+            .setNegativeButton("Tidak") { _, _ -> suaraSaja = false; denyPerm(pending, false) }
+            .setOnCancelListener { suaraSaja = false; denyPerm(pending, false) }
+        if (both) dlg.setNeutralButton("Suara saja") { _, _ ->
+            suaraSaja = true; expectingExternal = true
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED) {
+                suaraSaja = false
+                grantPerm(pending, arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4101)
+        }
+        permDialog = dlg.show()
+    }
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 4101) return
+        expectingExternal = false
+        val pending = activePerm ?: return
+        val pool = if (suaraSaja) pending.resources.filter {
+            it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()
+            else pending.resources
+        suaraSaja = false
+        val granted = pool.filter { r ->
+            val perm = when (r) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+                else -> null
+            }
+            perm != null && checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+        }.toTypedArray()
+        if (granted.isNotEmpty()) grantPerm(pending, granted) else denyPerm(pending, true)
+    }
+    @Deprecated("file picker WebView")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 4102) return
+        expectingExternal = false
+        val cb = filePathCallback; val ownerId = fileCallbackAccountId
+        val ownerLabel = fileCallbackAccountLabel
+        filePathCallback = null; fileCallbackAccountId = ""; fileCallbackAccountLabel = ""
+        if (cb == null) return
+        // Hasil picker hanya balik ke akun asal yang memintanya.
+        if (ownerId != accountId || web == null) {
+            AppLog.add(this, "WARN", "upload", ownerId,
+                "hasil file picker ditolak, akun asal $ownerLabel sudah tidak aktif")
+            cb.onReceiveValue(null); return
+        }
+        val uris = when {
+            resultCode != RESULT_OK || data == null -> null
+            data.clipData != null -> Array(data.clipData!!.itemCount) { data.clipData!!.getItemAt(it).uri }
+            data.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        // Semua file disalin ke cache akun ini dulu: URI picker asli
+        // tidak pernah diteruskan (grant-nya tidak persisten dan
+        // tidak kebawa akun lain), foto dibuang EXIF GPS/waktu/zona.
+        // Gagal salin/strip = batal jujur, bukan unggah mentah.
+        cleanupLater()
+        val cleaned = uris?.map { uri ->
+            val type = contentResolver.getType(uri) ?: ""
+            runCatching {
+                val dir = File(cacheDir, "upload_clean/$accountId").apply { mkdirs() }
+                val ext = type.substringAfter('/').substringBefore(';')
+                    .replace(Regex("[^A-Za-z0-9]"), "").ifBlank { "bin" }
+                val tmp = File(dir, "up_${System.nanoTime()}.$ext")
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    tmp.outputStream().use { inp.copyTo(it) } } ?: error("baca file gagal")
+                if (type.startsWith("image/")) runCatching {
+                    val ex = ExifInterface(tmp.absolutePath)
+                    listOf(ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LONGITUDE,
+                        ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE_REF,
+                        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_TIMESTAMP,
+                        ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME,
+                        "OffsetTime", "OffsetTimeOriginal", "OffsetTimeDigitized")
+                        .forEach { ex.setAttribute(it, null) }
+                    ex.saveAttributes()
+                }
+                FileProvider.getUriForFile(this, "$packageName.logs", tmp)
+            }.getOrNull()
+        }
+        if (uris != null && cleaned?.any { it == null } == true) {
+            Toast.makeText(this, "File gagal disiapkan aman (salin/EXIF), unggahan dibatalkan",
+                Toast.LENGTH_LONG).show(); cb.onReceiveValue(null); return
+        }
+        AppLog.add(this, "INFO", "upload", accountId,
+            "file picker kembali ke akun $ownerLabel: ${uris?.size ?: 0} file, EXIF lokasi dibuang")
+        cb.onReceiveValue(cleaned?.filterNotNull()?.toTypedArray())
+    }
+
+
+    /** Cap cache unggahan: maks 20 file / 50MB, tertua dulu;
+     *  sisa parsial >1 jam dibuang. Hanya cache app sendiri. */
+    /** Cleanup numpang momen yang sudah ada (buka slot, hasil
+     *  picker, unduhan selesai/gagal, background), jalan di
+     *  thread latar: tidak ada timer/polling khusus, UI tidak
+     *  menanggung walk cache. */
+    private fun cleanupLater() { thread(isDaemon = true) { cleanupUploadCache() } }
+    private fun cleanupUploadCache() {
+        runCatching {
+            val base = File(cacheDir, "upload_clean"); if (!base.isDirectory) return
+            val now = System.currentTimeMillis()
+            var files = base.walkTopDown().filter { it.isFile }.toList()
+            files.filter { now - it.lastModified() > 3600_000 }
+                .forEach { it.delete() }
+            files = base.walkTopDown().filter { it.isFile }
+                .sortedBy { it.lastModified() }.toList()
+            var total = files.sumOf { it.length() }; var count = files.size
+            for (f in files) {
+                if (count <= 20 && total <= 50L * 1024 * 1024) break
+                val len = f.length(); if (f.delete()) { total -= len; count-- }
+            }
+        }
+    }
+    private fun notifyDownload(job: DownloadJob, title: String, text: String,
+            progress: Int = -1, retry: Boolean = false) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("unduh", "Unduhan",
+            NotificationManager.IMPORTANCE_LOW))
+        val b = NotificationCompat.Builder(this, "unduh")
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true).setOngoing(progress in 0..99)
+            // Preview layar kunci sembunyi isi (nama file/akun
+            // detail): publik cuma label umum tanpa isi.
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(NotificationCompat.Builder(this, "unduh")
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Muse Control")
+                .setContentText("Ada unduhan").build())
+        if (progress >= 0) b.setProgress(100, progress, progress == 0)
+        // Ketuk notif mendarat akun asal unduhan ini, bukan akun
+        // yang kebetulan terakhir dibuka.
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("reopenAccountId", job.accountId)
+        b.setContentIntent(PendingIntent.getActivity(this, job.id * 4 + 2,
+            open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        b.setAutoCancel(progress >= 100 || retry)
+        fun action(act: String, label: String): NotificationCompat.Action {
+            val pi = PendingIntent.getBroadcast(this, job.id * 2 + if (retry) 1 else 0,
+                Intent(act).setPackage(packageName).putExtra("dlId", job.id),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            return NotificationCompat.Action(0, label, pi)
+        }
+        if (progress in 0..99) b.addAction(action("id.apu.musecontrol.DL_CANCEL", "Batalkan"))
+        if (retry) b.addAction(action("id.apu.musecontrol.DL_RETRY", "Coba lagi akun ${job.label}"))
+        runCatching { nm.notify(job.id, b.build()) }
+    }
+    private fun ensureDownloadReceiver() {
+        if (downloadReceiver != null) return
+        downloadReceiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val id = i.getIntExtra("dlId", -1); val job = downloadJobs[id] ?: return
+                if (i.action?.endsWith("DL_CANCEL") == true)
+                    downloadCancel[id]?.set(true)
+                else if (job.accountId == accountId) startDownload(job)
+            }
+        }
+        registerReceiver(downloadReceiver, IntentFilter().apply {
+            addAction("id.apu.musecontrol.DL_CANCEL")
+            addAction("id.apu.musecontrol.DL_RETRY") },
+            Context.RECEIVER_NOT_EXPORTED)
+    }
+    private fun uniqueDownloadName(name: String): String {
+        fun exists(n: String): Boolean = runCatching {
+            contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                arrayOf(n, "%Muse Control%"), null)?.use { it.moveToFirst() } ?: false
+        }.getOrDefault(false)
+        if (!exists(name)) return name
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        var i = 1; while (exists("$stem ($i)$ext")) i++
+        return "$stem ($i)$ext"
+    }
+    private fun startDownload(job: DownloadJob) {
+        ensureDownloadReceiver(); downloadJobs[job.id] = job
+        val cancel = AtomicBoolean(false); downloadCancel[job.id] = cancel
+        val a = account; val f = forwarder
+        // Exit mati = gagal tertutup, tidak pernah dialihkan IP asli.
+        if (job.accountId != accountId || (a.type != "none" && (f == null || f.blocked))) {
+            notifyDownload(job, "Unduhan akun ${job.label} diblokir",
+                "Exit akun ${job.label} tidak tersedia. Coba lagi dari akun yang sama.",
+                retry = true); return
+        }
+        val rawName = URLUtil.guessFileName(job.url, job.cd, job.mime)
+            .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "unduhan" }
+        Toast.makeText(this, "Mengunduh $rawName akun ${job.label} ke Download/Muse Control",
+            Toast.LENGTH_SHORT).show()
+        thread(isDaemon = true) {
+            var uri: Uri? = null
+            runCatching {
+                downloadSlots.acquire() // streaming cap 2 per slot, sisanya antre
+                try {
+                    var current = job.url; var redirects = 0
+                    while (true) {
+                        if (cancel.get()) error("dibatalkan")
+                        if (a.type != "none" && (forwarder == null || forwarder!!.blocked))
+                            error("exit mati di tengah unduhan")
+                        require(current.startsWith("https://")) { "unduhan non-https ditolak" }
+                        val conn = if (a.type == "none")
+                            URL(current).openConnection() as HttpURLConnection
+                        else URL(current).openConnection(Proxy(Proxy.Type.HTTP,
+                            InetSocketAddress("127.0.0.1", forwarder!!.port))) as HttpURLConnection
+                        conn.instanceFollowRedirects = false
+                        conn.connectTimeout = 15000; conn.readTimeout = 60000
+                        CookieManager.getInstance().getCookie(current)?.let {
+                            conn.setRequestProperty("Cookie", it) }
+                        job.ua?.let { conn.setRequestProperty("User-Agent", it) }
+                        val code = conn.responseCode
+                        if (code in 301..308 && code != 304) {
+                            val loc = conn.getHeaderField("Location")
+                                ?: error("redirect tanpa tujuan")
+                            conn.disconnect()
+                            require(++redirects <= 5) { "redirect terlalu banyak" }
+                            // Redirect tetap terikat exit akun ini, https saja.
+                            current = URL(URL(current), loc).toString(); continue
+                        }
+                        require(code in 200..299) { "HTTP $code" }
+                        val name = uniqueDownloadName(rawName)
+                        val total = conn.contentLengthLong
+                        // Storage penuh disebut apa adanya sebelum nulis.
+                        val free = runCatching {
+                            StatFs(Environment.getExternalStorageDirectory().path)
+                                .availableBytes }.getOrDefault(Long.MAX_VALUE)
+                        if (total > 0 && free < total)
+                            error("penyimpanan penuh: butuh ${total / 1048576}MB, " +
+                                "sisa ${free / 1048576}MB")
+                        val values = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, name)
+                            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Muse Control")
+                            job.mime?.let { put(MediaStore.Downloads.MIME_TYPE, it) }
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        uri = contentResolver.insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                            ?: error("folder Download tidak bisa ditulis")
+                        var done = 0L; var lastPct = -1
+                        contentResolver.openOutputStream(uri!!)?.use { out ->
+                            conn.inputStream.use { inp ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    if (cancel.get()) error("dibatalkan")
+                                    if (a.type != "none" &&
+                                        (forwarder == null || forwarder!!.blocked))
+                                        error("exit mati di tengah unduhan")
+                                    val n = inp.read(buf); if (n < 0) break
+                                    out.write(buf, 0, n); done += n
+                                    val pct = if (total > 0)
+                                        (done * 100 / total).toInt() else 0
+                                    if (pct != lastPct && pct % 5 == 0) {
+                                        lastPct = pct
+                                        notifyDownload(job,
+                                            "Mengunduh akun ${job.label}: $name",
+                                            "Download/Muse Control · $pct% · akun asal ${job.label}",
+                                            pct)
+                                    }
+                                }
+                            }
+                        } ?: error("folder Download tidak bisa ditulis")
+                        values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        contentResolver.update(uri!!, values, null, null)
+                        conn.disconnect()
+                        AppLog.add(applicationContext, "INFO", "unduh", job.accountId,
+                            "unduhan selesai lewat exit akun ${job.label}: $name")
+                        cleanupLater()
+                        notifyDownload(job, "Unduhan akun ${job.label} selesai",
+                            "$name · Download/Muse Control · akun asal ${job.label}", 100)
+                        break
+                    }
+                } finally { downloadSlots.release() }
+            }.onFailure { e ->
+                uri?.let { runCatching { contentResolver.delete(it, null, null) } }
+                cleanupLater()
+                val cancelled = cancel.get()
+                AppLog.add(applicationContext, "WARN", "unduh", job.accountId,
+                    "unduhan akun ${job.label} ${if (cancelled) "dibatalkan" else "gagal tertutup"}: ${e.javaClass.simpleName}")
+                // Resume tidak lintas exit: coba lagi mulai nol, akun sama.
+                val full = e.message?.contains("penyimpanan penuh") == true ||
+                    (e is IOException && e.message?.contains("No space") == true)
+                notifyDownload(job,
+                    if (cancelled) "Unduhan akun ${job.label} dibatalkan"
+                    else if (full) "Unduhan akun ${job.label} gagal: penyimpanan penuh"
+                    else "Unduhan akun ${job.label} gagal",
+                    if (full) "$rawName · file parsial dibuang · kosongkan ruang lalu coba lagi akun ${job.label}"
+                    else "$rawName · tidak dialihkan ke IP asli · coba lagi mulai dari awal akun ${job.label}",
+                    retry = !cancelled)
+            }
+        }
     }
 
     private fun onMuse(url: String?): Boolean {
@@ -605,6 +1111,9 @@ open class SlotActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Thumbnail Recents slot tidak menampilkan isi akun.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        cleanupLater()
         openStartedAt = System.currentTimeMillis()
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
         // Read the stored account, so a task restored from Recents never uses an outdated proxy.
@@ -648,6 +1157,11 @@ open class SlotActivity : Activity() {
         bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = "‹ Akun"
             contentDescription = "Kembali ke daftar akun dari ${a.label}"; minHeight = (48 * resources.displayMetrics.density).toInt(); setTextColor(materialYouColor(this@SlotActivity, "primary")); setOnClickListener { tick(); home() } })
         bar.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        mediaIndicator = TextView(this).apply { visibility = android.view.View.GONE
+            setPadding(8, 4, 8, 4); textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(materialYouColor(this@SlotActivity, "primary"))
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        bar.addView(mediaIndicator)
         bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = "↻"; minHeight = (48 * resources.displayMetrics.density).toInt(); minWidth = (48 * resources.displayMetrics.density).toInt(); setTextColor(materialYouColor(this@SlotActivity, "primary")); textSize = 18f
             contentDescription = "Muat ulang halaman"
@@ -1249,14 +1763,124 @@ open class SlotActivity : Activity() {
             // Safe Browsing lookup tidak lewat proxy akun: matikan di akun
             // proxy biar tidak bypass/bocor; mixed-never + fail-closed tetap.
             w.settings.safeBrowsingEnabled = false
-            // WebRTC uses UDP, which would bypass the proxy.
-            WebViewCompat.addDocumentStartJavaScript(w,
-                "for(const k of ['RTCPeerConnection','webkitRTCPeerConnection'])" +
-                "Object.defineProperty(window,k,{value:undefined,configurable:false});", setOf("*"))
+            // WebRTC UDP langsung bisa bocor IP asli di luar proxy:
+            // paksa relay-only (TURN) + buang kandidat host/srflx/prflx.
+            // Tanpa relay call gagal jujur, bukan bocor diam-diam.
+            WebViewCompat.addDocumentStartJavaScript(w, """
+                (() => { const Orig = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+                if (!Orig || Orig.__mcRelayOnly) return;
+                function RelayOnly(cfg, ...rest) {
+                  const c = Object.assign({}, cfg || {}, {iceTransportPolicy:'relay'});
+                  const pc = new Orig(c, ...rest);
+                  const add = pc.addIceCandidate.bind(pc);
+                  pc.addIceCandidate = cand => {
+                    const s = cand && (cand.candidate || '');
+                    if (s && !/ typ relay( |$)/.test(s)) return Promise.resolve();
+                    return add(cand); };
+                  return pc; }
+                RelayOnly.prototype = Orig.prototype;
+                Object.defineProperty(RelayOnly, '__mcRelayOnly', {value:true});
+                for (const k of ['RTCPeerConnection','webkitRTCPeerConnection'])
+                  try { Object.defineProperty(window, k, {value:RelayOnly, configurable:true}); } catch(e) {}
+                })();
+            """.trimIndent(), setOf("*"))
+            // Timezone perangkat jangan lawan exit: akun proxy tampil UTC.
+            WebViewCompat.addDocumentStartJavaScript(w, """
+                (() => { try {
+                  const orig = Intl.DateTimeFormat.prototype.resolvedOptions;
+                  Intl.DateTimeFormat.prototype.resolvedOptions = function() {
+                    const o = orig.call(this); o.timeZone = 'UTC'; return o; };
+                  Date.prototype.getTimezoneOffset = () => 0;
+                } catch(e) {} })();
+            """.trimIndent(), setOf("*"))
         }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        w.settings.setGeolocationEnabled(false)
+        // Autofill per-app bisa menempel kredensial akun lain ke
+        // slot ini: matikan autofill WebView slot, login manual
+        // per akun tetap jalan.
+        w.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                if (!museOrigin(request.origin?.toString())) {
+                    AppLog.add(applicationContext, "WARN", "izin", accountId,
+                        "permintaan mic/kamera origin bukan muse.ai ditolak")
+                    request.deny(); return
+                }
+                val wanted = request.resources.filter {
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                    it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toTypedArray()
+                if (wanted.isEmpty()) { request.deny(); return }
+                // Dialog antre satu-satu, tidak saling menimpa/menolak.
+                permQueue.addLast(PendingPerm(request, wanted, accountId, accountLabel, mediaEpoch))
+                processPermQueue()
+            }
+            override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                permQueue.removeAll { it.request === request }
+                if (activePerm?.request === request) finishPermDialog()
+            }
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String, callback: GeolocationPermissions.Callback) {
+                // Geolokasi tolak default, semua origin.
+                callback.invoke(origin, false, false)
+            }
+            override fun onShowFileChooser(view: WebView,
+                callback: ValueCallback<Array<Uri>>,
+                params: FileChooserParams): Boolean {
+                if (filePathCallback != null) {
+                    Toast.makeText(this@SlotActivity,
+                        "Pilih file untuk akun $fileCallbackAccountLabel masih terbuka",
+                        Toast.LENGTH_SHORT).show()
+                    callback.onReceiveValue(null); return true
+                }
+                filePathCallback = callback
+                fileCallbackAccountId = accountId; fileCallbackAccountLabel = accountLabel
+                val intent = runCatching { params.createIntent() }.getOrNull()
+                    ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                expectingExternal = true
+                return runCatching {
+                    startActivityForResult(Intent.createChooser(intent,
+                        "Pilih file untuk akun $accountLabel"), 4102); true
+                }.getOrElse {
+                    filePathCallback = null; fileCallbackAccountId = ""
+                    callback.onReceiveValue(null); false }
+            }
+        }
+        w.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            startDownload(DownloadJob((System.nanoTime() and 0x3fffffff).toInt(),
+                url, userAgent, contentDisposition, mimeType, accountId, a.label))
+        }
         w.webViewClient = object : WebViewClient() {
+            @Deprecated("deep link guard")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                val u = Uri.parse(url)
+                // https tetap di dalam slot (lewat exit akun ini).
+                if (u.scheme == "https" || u.scheme == "http" ||
+                    u.scheme == "about" || u.scheme == "data" ||
+                    u.scheme == "blob") return false
+                // Deep link skema lain keluar isolasi (app eksternal,
+                // IP/jaringan asli): ditahan, konfirmasi berlabel akun.
+                AppLog.add(applicationContext, "WARN", "halaman", accountId,
+                    "deep link keluar isolasi ditahan untuk akun $accountLabel: skema ${u.scheme}")
+                AlertDialog.Builder(this@SlotActivity)
+                    .setTitle("Keluar dari akun $accountLabel?")
+                    .setMessage("Tautan ini membuka app di luar Muse Control " +
+                        "(${u.scheme}). Di luar, exit akun $accountLabel tidak " +
+                        "berlaku dan jaringan asli HP yang dipakai.")
+                    .setPositiveButton("Buka di luar") { _, _ ->
+                        expectingExternal = true
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }
+                            .onFailure { Toast.makeText(this@SlotActivity,
+                                "Tidak ada app untuk tautan ini",
+                                Toast.LENGTH_SHORT).show() }
+                    }
+                    .setNegativeButton("Tetap di sini", null)
+                    .show()
+                return true
+            }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
                     AppLog.add(applicationContext, "ERROR", "halaman", accountId, "gagal dimuat, error ${error.errorCode}")
@@ -1387,6 +2011,7 @@ open class SlotActivity : Activity() {
      *  (slot proses ini tidak boleh memanggil Slots.open, map-nya
      *  kosong dan bisa membunuh slot lain). */
     private fun cancelMove() {
+        clearClipboardOnSwitch()
         cancelRetryCountdown()
         setTaskTitle(accountLabel)
         val intent = Intent(this, MainActivity::class.java)
@@ -1395,7 +2020,20 @@ open class SlotActivity : Activity() {
             intent.putExtra("reopenAccountId", prevAccountId)
         startActivity(intent)
     }
+    /** Clipboard dibersihkan pas pindah akun: teks salinan akun
+     *  ini tidak kebawa tertempel di akun lain. */
+    private fun clearClipboardOnSwitch() {
+        runCatching { getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("", "")) }
+    }
     private fun home() {
+        clearClipboardOnSwitch()
+        // Indikator pindah akun: mic/kamera akun ini disebut sebelum
+        // pergi, lalu berhenti di background (onStop) — tidak diam-diam
+        // nempel ke akun tujuan.
+        if (grantedMedia.isNotEmpty()) Toast.makeText(this,
+            "${permLabel(grantedMedia.toTypedArray())} akun $accountLabel berhenti saat pindah akun",
+            Toast.LENGTH_SHORT).show()
         cancelRetryCountdown()
         setTaskTitle(accountLabel)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1514,8 +2152,15 @@ open class SlotActivity : Activity() {
             unlockMode = true; unlockStart()
         }
     }
+    override fun onStop() {
+        // Picker/izin/pengaturan eksternal bukan background: call
+        // tidak dibunuh karenanya. Selain itu kamera/mik berhenti.
+        if (!expectingExternal) { stopMediaForBackground(); cleanupLater() }
+        super.onStop()
+    }
     override fun onResume() {
-        super.onResume(); resumed = true
+        super.onResume(); resumed = true; refreshMediaPermissions()
+        updateMediaIndicator() // rute suara bisa berubah di luar
         // Countdown latar: sisa monotonik dihitung ulang; lewat
         // waktu = jalan sekarang, belum = tick visual lanjut.
         if (retryPending != null) {
@@ -1593,6 +2238,7 @@ open class SlotActivity : Activity() {
         if (unlockPhase != 0 && !unlockFinalDone) unlockFinish("belum-jelas")
         web?.let { saveWebState(it); it.stopLoading(); it.destroy() }
         web = null
+        downloadReceiver?.let { runCatching { unregisterReceiver(it) } }
         super.onDestroy()
     }
 }

@@ -2,6 +2,10 @@ package id.apu.musecontrol
 
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.provider.Settings
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
@@ -882,6 +886,50 @@ class MainActivity : ComponentActivity() {
                         subtitle = "${events.count { it[2] == "approve" }} log auto-approve",
                         open = "privasi" in settingsOpen,
                         onToggle = { toggleSection("privasi") }) {
+                    // Status izin segar tiap Pengaturan dibuka (tick resume),
+                    // dicabut di luar langsung kelihatan di sini.
+                    Text("Izin aplikasi", style = MaterialTheme.typography.labelLarge)
+                    val permState = remember(tick) { listOf(
+                        Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA,
+                        Manifest.permission.POST_NOTIFICATIONS).associateWith {
+                        checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } }
+                    fun permOn(p: String) = permState[p] == true
+                    listOf("Mikrofon (call)" to Manifest.permission.RECORD_AUDIO,
+                        "Kamera (call)" to Manifest.permission.CAMERA,
+                        "Notifikasi (unduhan)" to Manifest.permission.POST_NOTIFICATIONS)
+                        .forEach { (label, perm) ->
+                            Row(Modifier.heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(label, Modifier.weight(1f))
+                                Text(if (permOn(perm)) "Aktif" else "Belum aktif",
+                                    color = if (permOn(perm))
+                                        MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    Row(Modifier.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Lokasi", Modifier.weight(1f))
+                        Text("Selalu ditolak", color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text("Izin Android berlaku per-app, tapi mic/kamera hanya " +
+                        "diteruskan ke muse.ai akun yang sedang meminta call. " +
+                        "Akun lain tidak kebawa grant-nya.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({ runCatching { startActivity(Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName"))) } },
+                            Modifier.heightIn(min = 48.dp)) {
+                            Text("Buka Pengaturan Android") }
+                        if (!permOn(Manifest.permission.POST_NOTIFICATIONS))
+                            OutlinedButton({
+                                requestPermissions(arrayOf(
+                                    Manifest.permission.POST_NOTIFICATIONS), 4103)
+                            }, Modifier.heightIn(min = 48.dp)) {
+                                Text("Izinkan notifikasi") }
+                    }
                     Text("Log auto-approve", style = MaterialTheme.typography.labelLarge)
                     val log = events.filter { it[2] == "approve" }.takeLast(20).reversed()
                     if (log.isEmpty()) Text("Belum ada", style = MaterialTheme.typography.bodySmall)
