@@ -1,4 +1,5 @@
 # Changelog
+- 0.6.3-beta: field proxy multiline biar paste URL panjang tidak kepotong, log proxy tampil host/path/panjang token (tanpa token).
 - 0.6.2-beta: paste proxy WSS tahan wrap/spasi, log status HTTP upgrade WS (tanpa token), header User-Agent.
 - 0.6.1-beta: client proxy WS/WSS tanam di app per akun (tanpa Termux), token termask+teredaksi log, fail-exit tetap.
 - 0.6.0: transisi, animasi status, skeleton, haptik, filter status, urut terakhir dibuka, tombol muat ulang, bilah progres.
