@@ -14,6 +14,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.JavascriptInterface
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
@@ -80,7 +81,11 @@ open class SlotActivity : Activity() {
         val url = w.url ?: return
         if (url.contains("checkpoint") || url.contains("captcha")) report("Captcha")
         else if (!onMuse(url)) report("Mati")
-        else w.evaluateJavascript(STATUS_JS) { report(it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek") }
+        else w.evaluateJavascript(STATUS_JS) {
+            val value = it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek"
+            report(value)
+            if (value == "Hidup") captureAvatar(w)
+        }
     }
 
     // The site changes pages without reloading, so check repeatedly while visible.
@@ -89,6 +94,46 @@ open class SlotActivity : Activity() {
             val w = web ?: return
             if (w.progress == 100) checkStatus(w)
             handler.postDelayed(this, 5000)
+        }
+    }
+
+    private var lastAvatarAt = 0L
+
+    private fun captureAvatar(w: WebView) {
+        val now = System.currentTimeMillis()
+        if (now - lastAvatarAt < 60_000 || !onMuse(w.url)) return
+        lastAvatarAt = now
+        w.evaluateJavascript(AVATAR_JS, null)
+    }
+
+    inner class AvatarBridge {
+        @JavascriptInterface fun saveData(dataUrl: String) {
+            if (!onMuse(web?.url)) return
+            if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl))
+                AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
+        }
+
+        @JavascriptInterface fun saveUrl(url: String) {
+            if (!onMuse(web?.url)) return
+            val uri = Uri.parse(url)
+            val host = uri.host?.lowercase() ?: return
+            // Hanya https publik; unduh lewat proxy akun, jangan pernah direct kalau akun berproxy.
+            if (uri.scheme != "https" || host == "localhost" || host.endsWith(".local")) return
+            if (account.type != "none" && forwarder == null) return
+            thread {
+                val ok = runCatching {
+                    val conn = if (account.type == "none") URL(url).openConnection()
+                        else URL(url).openConnection(Proxy(Proxy.Type.HTTP,
+                            InetSocketAddress("127.0.0.1", forwarder!!.port)))
+                    conn.connectTimeout = 15000; conn.readTimeout = 15000
+                    CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
+                    conn.getInputStream().use { input ->
+                        val bytes = input.readBytes()
+                        Avatars.saveBytes(applicationContext, accountId, bytes)
+                    }
+                }.getOrDefault(false)
+                if (ok) AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
+            }
         }
     }
 
@@ -261,6 +306,7 @@ open class SlotActivity : Activity() {
                 "for(const k of ['RTCPeerConnection','webkitRTCPeerConnection'])" +
                 "Object.defineProperty(window,k,{value:undefined,configurable:false});", setOf("*"))
         }
+        w.addJavascriptInterface(AvatarBridge(), "McAvatar")
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {

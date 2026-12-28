@@ -1,5 +1,7 @@
 package id.apu.musecontrol
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -12,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
@@ -66,16 +70,34 @@ fun statusColor(status: String?) = when (status) {
     }
 }
 
-@Composable fun AccountAvatar(label: String, status: String?) {
-    val initial = label.trim().firstOrNull()?.uppercase() ?: "M"
-    Box(Modifier.size(48.dp), contentAlignment = Alignment.BottomEnd) {
-        Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(AccentGradient)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(15.dp)),
+/** Aksen stabil per akun: akun sama selalu warna sama, antar akun beda. */
+fun accountAccent(seed: String): Color {
+    val palette = listOf(
+        Color(0xFFFFB59B), Color(0xFF8FE3C0), Color(0xFFCDBDFF), Color(0xFF8ED0FF),
+        Color(0xFFFFD166), Color(0xFFFF9EC7), Color(0xFFA7E88F), Color(0xFFFFA38A))
+    return palette[(seed.hashCode() and Int.MAX_VALUE) % palette.size]
+}
+
+fun accountInitials(label: String): String {
+    val clean = label.trim()
+    val digit = clean.lastOrNull { it.isDigit() }
+    val letter = clean.firstOrNull { it.isLetter() }?.uppercase() ?: "M"
+    return if (digit != null && clean.any { it.isLetter() }) "$letter$digit" else letter
+}
+
+@Composable fun AccountAvatar(label: String, status: String?, accountId: String = label, bitmap: Bitmap? = null) {
+    val accent = accountAccent(accountId)
+    Box(Modifier.size(52.dp), contentAlignment = Alignment.BottomEnd) {
+        Box(Modifier.size(50.dp).clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
+            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center) {
-            Text(initial, style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Avatar $label",
+                Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else Text(accountInitials(label), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold, color = accent)
         }
-        Box(Modifier.size(13.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+        Box(Modifier.size(14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
             .padding(2.dp).clip(CircleShape).background(statusColor(status)))
     }
 }

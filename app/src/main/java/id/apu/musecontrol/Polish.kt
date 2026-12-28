@@ -53,6 +53,6 @@ object Recent {
         .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(8.dp).graphicsLayer { alpha = pulse?.value ?: 1f }.background(color, CircleShape))
-        Text(text, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Text(when (status) { "Hidup" -> "● "; "Captcha" -> "! "; "Mati" -> "× "; else -> "? " } + text, color = color, style = MaterialTheme.typography.labelMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
     }
 }

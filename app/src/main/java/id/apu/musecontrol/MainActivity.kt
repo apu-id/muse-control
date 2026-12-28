@@ -279,6 +279,7 @@ class MainActivity : ComponentActivity() {
             AnimatedVisibility(showSettings) { Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle("Pengaturan", "Keamanan, backup, dan update")
+                    SectionTitle("Akun & keamanan")
                     val auto = remember(tick) { flag("auto_on").exists() }
                     val lock = remember(tick) { flag("lock").exists() }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -287,6 +288,7 @@ class MainActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Kunci aplikasi", Modifier.weight(1f)); Switch(lock, { setFlag("lock", it) })
                     }
+                    SectionTitle("Backup & ekspor", "Passphrase melindungi file ekspor/backup")
                     OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), singleLine = true,
                         label = { Text("Passphrase (min. 10)") }, visualTransformation = PasswordVisualTransformation())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -305,7 +307,8 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton({ checkUpdate(manual = true) }, enabled = !updateBusy) { Text("Cek update") }
                         if (release != null) Button({ downloadUpdate() }, enabled = !updateBusy) { Text("Unduh & install") }
                     }
-                    SectionTitle("Log auto-approve")
+                    SectionTitle("Privasi & log")
+                    Text("Log auto-approve", style = MaterialTheme.typography.labelLarge)
                     val log = events.filter { it[2] == "approve" }.takeLast(20).reversed()
                     if (log.isEmpty()) Text("Belum ada", style = MaterialTheme.typography.bodySmall)
                     log.forEach { Text("${it[0]}  ${it[3]}", style = MaterialTheme.typography.bodySmall) }
@@ -332,6 +335,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Chip("Terakhir dibuka", byRecent) { view.tick(); byRecent = !byRecent }
             }
+            val activeId = list.maxByOrNull { Recent.at(this@MainActivity, it.id) }?.takeIf { Recent.at(this@MainActivity, it.id) > 0 }?.id
             val shown = list.filter { (filter == "Semua" || it.group == filter) && it.label.contains(query.trim(), ignoreCase = true) &&
                     (statusFilter == null || statuses[it.id] == statusFilter) }
                 .sortedByDescending { if (byRecent) Recent.at(this@MainActivity, it.id) else 0L }
@@ -351,11 +355,13 @@ class MainActivity : ComponentActivity() {
                     view.tick(); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a) },
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.padding(start = 14.dp, top = 12.dp, end = 8.dp, bottom = 14.dp),
+                    border = androidx.compose.foundation.BorderStroke(if (a.id == activeId) 2.dp else 1.dp, accountAccent(a.id).copy(alpha = if (a.id == activeId) 0.85f else 0.35f))) {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(5.dp).fillMaxHeight().background(accountAccent(a.id)))
+                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 12.dp, end = 8.dp, bottom = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AccountAvatar(a.label, status?.get(3))
+                            AccountAvatar(a.label, status?.get(3), a.id, remember(a.id, tick) { Avatars.load(this@MainActivity, a.id) })
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(a.label, style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -363,6 +369,7 @@ class MainActivity : ComponentActivity() {
                                     InfoPill(a.group)
                                     if (a.pinned) InfoPill("Pin", MaterialTheme.colorScheme.secondary)
                                     if (a.strict) InfoPill("Ketat", MaterialTheme.colorScheme.tertiary)
+                                    if (a.id == activeId) InfoPill("Sedang dipakai", accountAccent(a.id))
                                 }
                             }
                             TextButton({ editing = a }) { Text("Atur") }
@@ -382,7 +389,7 @@ class MainActivity : ComponentActivity() {
                             color = if (due) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
+                    } }
                 } }
             }
         }
@@ -436,7 +443,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % (manual)") })
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })
                         Row { Switch(auto, { setFlag("auto_${a.id}", it) }); Text("  Auto-approve akun ini") }
-                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
+                        TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Avatars.delete(this@MainActivity, a.id); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
                     }
                 },
                 confirmButton = {
