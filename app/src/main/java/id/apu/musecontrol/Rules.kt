@@ -39,7 +39,7 @@ fun parseProxy(raw: String): ProxySpec? {
     // tanda baca nempel di akhir, zero-width. Ambil URL pertama, buang whitespace.
     val cleaned = raw.filterNot { it.isWhitespace() || it == '\u200b' || it == '\ufeff' }
     if (cleaned.isEmpty()) return ProxySpec("none")
-    val found = Regex("(?i)(wss?|socks5|http)://[^\s\"'<>]+").find(cleaned)?.value ?: return null
+    val found = Regex("(?i)(wss?|socks5|http)://[^\\s\"'<>]+").find(cleaned)?.value ?: return null
     var text = found.trimEnd('.', ',', ';', ':', ')', ']', '}', '>', '$', '"', '\'')
     // Skema/host tidak case-sensitive; token tetap apa adanya.
     text = text.replace(Regex("(?i)^(wss?|socks5|http)://")) { it.value.lowercase() }
