@@ -20,8 +20,22 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         private set
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
 
-    /** Opens a test tunnel through the primary proxy. Blocking. */
-    fun healthy(): Boolean = runCatching { dial(proxies[failover.active], "ipinfo.io", 443).close() }.isSuccess
+    /** Probe sehat = tunnel benar-benar meneruskan DAN data balik terbaca:
+     *  kirim HTTP GET polos ke ipinfo.io:80 lewat proxy, baca baris status
+     *  respons. Dial saja tidak cukup (upstream mati di belakang WS yang
+     *  hidup bisa terlihat sehat). Tanpa ubah protokol WsTunnel. Blocking. */
+    fun healthy(): Boolean = probe(proxies[failover.active])
+
+    private fun probe(p: ProxySpec): Boolean = runCatching {
+        dial(p, "ipinfo.io", 80).use { s ->
+            s.soTimeout = 8000
+            s.getOutputStream().write(
+                "GET /json HTTP/1.0\r\nHost: ipinfo.io\r\nConnection: close\r\n\r\n".toByteArray())
+            s.getOutputStream().flush()
+            val line = s.getInputStream().bufferedReader().readLine() ?: return@runCatching false
+            probeResponseOk(line)
+        }
+    }.getOrDefault(false)
 
     /** Refuses every new request and cuts the existing ones. Cannot be undone. */
     fun block() {
@@ -58,7 +72,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             val host = head[1].substringBeforeLast(":").removePrefix("[").removeSuffix("]")
             val port = head[1].substringAfterLast(":").toInt()
             val s = failover.run(
-                { n -> runCatching { dial(proxies[n], "ipinfo.io", 443).close() }.isSuccess },
+                { n -> probe(proxies[n]) },
                 { n -> dial(proxies[n], host, port) }).also { up = it; sockets.add(it) }
             require(!blocked)
             s.soTimeout = 0
@@ -136,3 +150,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         runCatching { to.close() }
     }
 }
+
+/** Baris status HTTP dari probe health. Murni buat unit test. */
+fun probeResponseOk(statusLine: String): Boolean =
+    Regex("^HTTP/1\\.[01] \\d{3}").containsMatchIn(statusLine.trim())

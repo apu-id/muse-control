@@ -5,6 +5,7 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.widget.ImageView
 import android.widget.VideoView
 import java.io.File
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,7 +93,7 @@ fun statusColor(status: String?) = when (status) {
     Box(Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.13f))
         .border(1.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50))
         .padding(horizontal = 8.dp, vertical = 3.dp)) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, softWrap = false)
     }
 }
 
@@ -118,37 +119,51 @@ fun accountInitials(label: String): String {
             .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color(0xFF24212E))))
             .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
             contentAlignment = Alignment.Center) {
-            if (video != null && animate) {
-                // Key per file: scroll/recompose tidak restart video yang sama;
-                // dispose menghentikan pemutar agar tidak bocor.
-                androidx.compose.runtime.key(video.absolutePath, video.lastModified()) {
-                var player: VideoView? = null
-                DisposableEffect(video.absolutePath) {
-                    onDispose { runCatching { player?.stopPlayback() } }
-                }
-                AndroidView(factory = { ctx -> VideoView(ctx).apply {
-                    player = this
-                    contentDescription = "Avatar $label"
-                    setVideoPath(video.absolutePath)
-                    setOnPreparedListener { mp ->
-                        mp.isLooping = true; mp.setVolume(0f, 0f)
-                        mp.setVideoScalingMode(android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
-                        start()
-                    }
-                } }, modifier = Modifier.fillMaxSize())
-                }
-            }
-            else if (animated != null && animate) {
-                DisposableEffect(animated) { animated.start(); onDispose { animated.stop() } }
-                AndroidView(factory = { ctx -> ImageView(ctx).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    contentDescription = "Avatar $label"
-                } }, update = { it.setImageDrawable(animated) }, modifier = Modifier.fillMaxSize())
-            }
-            else if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Avatar $label",
-                Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Text(accountInitials(label), style = MaterialTheme.typography.titleMedium,
+            // Placeholder inisial selalu di belakang, ukuran sama persis;
+            // avatar cache (file lokal, tampil tanpa buka slot) crossfade masuk.
+            Text(accountInitials(label), style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = accent)
+            val avatarState = when {
+                video != null && animate -> "video"
+                animated != null && animate -> "animasi"
+                bitmap != null -> "bitmap"
+                else -> "placeholder"
+            }
+            Crossfade(avatarState, label = "avatar", modifier = Modifier.fillMaxSize()) { state ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    when (state) {
+                        "video" -> if (video != null) {
+                            androidx.compose.runtime.key(video.absolutePath, video.lastModified()) {
+                            var player: VideoView? = null
+                            DisposableEffect(video.absolutePath) {
+                                onDispose { runCatching { player?.stopPlayback() } }
+                            }
+                            AndroidView(factory = { ctx -> VideoView(ctx).apply {
+                                player = this
+                                contentDescription = "Avatar $label"
+                                setVideoPath(video.absolutePath)
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true; mp.setVolume(0f, 0f)
+                                    mp.setVideoScalingMode(android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
+                                    start()
+                                }
+                            } }, modifier = Modifier.fillMaxSize())
+                            }
+                        }
+                        "animasi" -> if (animated != null) {
+                            DisposableEffect(animated) { animated.start(); onDispose { animated.stop() } }
+                            AndroidView(factory = { ctx -> ImageView(ctx).apply {
+                                scaleType = ImageView.ScaleType.CENTER_CROP
+                                contentDescription = "Avatar $label"
+                            } }, update = { it.setImageDrawable(animated) }, modifier = Modifier.fillMaxSize())
+                        }
+                        "bitmap" -> if (bitmap != null) Image(bitmap.asImageBitmap(),
+                            contentDescription = "Avatar $label",
+                            Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else -> {}
+                    }
+                }
+            }
         }
         // Status tidak warna saja: simbol beda per status.
         Box(Modifier.size(18.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)

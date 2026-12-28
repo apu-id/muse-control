@@ -17,7 +17,7 @@ data class HealthSummary(
     fun line(): String = listOfNotNull(
         "Hidup $alive · Mati $dead · Captcha $captcha" +
             if (unchecked > 0) " · Belum dicek $unchecked" else "",
-        lowestQuotaLeft?.let { "Quota terendah sisa $it%" +
+        lowestQuotaLeft?.let { "Kuota terendah sisa $it%" +
             (lowestQuotaLabel?.let { l -> " ($l)" } ?: "") },
         lastUnlockLabel?.let { "Cek video terakhir: $it" +
             (lastUnlockAt?.let { t -> " · $t" } ?: "") },
@@ -76,14 +76,14 @@ object UiPrefs {
     }
 }
 
-/** Tes jalur per akun: cek exit saja, tanpa login/kirim apa pun. Blocking. */
+/** Tes proxy per akun: cek exit saja, tanpa login/kirim apa pun. Blocking. */
 object PathTest {
     fun run(c: Context, a: Account): String {
         if (a.type == "none") {
             if (a.strict) {
                 Events.add(c, a.id, "exit", "diblokir")
-                AppLog.add(c, "WARN", "proxy", a.id, "tes jalur ditolak: tanpa proxy mode ketat")
-                return "Tes jalur ${a.label}: ditolak, tanpa proxy mode ketat"
+                AppLog.add(c, "WARN", "proxy", a.id, "tes proxy ditolak: tanpa proxy mode ketat")
+                return "Tes proxy ${a.label}: ditolak, tanpa proxy mode ketat"
             }
             val exit = runCatching {
                 val conn = java.net.URL("https://ipinfo.io/json").openConnection()
@@ -110,8 +110,8 @@ object PathTest {
     private fun finish(c: Context, a: Account, exit: String?): String {
         Events.add(c, a.id, "exit", exit ?: "proxy gagal")
         AppLog.add(c, if (exit == null) "ERROR" else "INFO", "proxy", a.id,
-            if (exit == null) "tes jalur gagal" else "tes jalur exit $exit")
-        return if (exit == null) "Tes jalur ${a.label}: proxy gagal, tidak fallback direct"
-            else "Tes jalur ${a.label}: exit $exit"
+            if (exit == null) "tes proxy gagal" else "tes proxy exit $exit")
+        return if (exit == null) "Tes proxy ${a.label}: proxy gagal, tidak fallback direct"
+            else "Tes proxy ${a.label}: exit $exit"
     }
 }

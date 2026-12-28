@@ -184,10 +184,10 @@ class MainActivity : ComponentActivity() {
         fun testPath(a: Account) {
             if (a.id in pathBusy || !guard("path-" + a.id)) return
             pathBusy = pathBusy + a.id
-            message = "Tes jalur ${a.label} jalan…"
+            message = "Tes proxy ${a.label} jalan…"
             Thread {
                 val result = runCatching { PathTest.run(this@MainActivity, a) }
-                    .getOrDefault("Tes jalur ${a.label}: gagal")
+                    .getOrDefault("Tes proxy ${a.label}: gagal")
                 runOnUiThread { pathBusy = pathBusy - a.id; message = result; tick++ }
             }.start()
         }
@@ -232,6 +232,9 @@ class MainActivity : ComponentActivity() {
             else { Recent.mark(this@MainActivity, next.id); Slots.open(this@MainActivity, next, unlock = true) }
         }
         var showSettings by remember { mutableStateOf(false) }
+        // Konfirmasi nyalakan auto-approve: "global" atau id akun.
+        var autoConfirm by remember { mutableStateOf<String?>(null) }
+        var autoBannerDismissed by rememberSaveable { mutableStateOf(false) }
         var release by remember { mutableStateOf<ReleaseInfo?>(null) }
         var updateMsg by remember { mutableStateOf("") }
         var updateBusy by remember { mutableStateOf(false) }
@@ -318,11 +321,46 @@ class MainActivity : ComponentActivity() {
                 }
                 if (bulkRunning) TextButton({ bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Antrian cek video dibatalkan" }) { Text("Batal antrian") }
             }
+            // Banner pesan (termasuk Tes proxy): bisa ditutup, hilang sendiri
+            // sesudah 6 detik, dan dibersihkan saat app pause.
+            LaunchedEffect(message) {
+                if (message.isNotEmpty()) { kotlinx.coroutines.delay(6000); message = "" }
+            }
+            DisposableEffect(Unit) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                    if (e == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) message = ""
+                }
+                lifecycle.addObserver(obs)
+                onDispose { lifecycle.removeObserver(obs) }
+            }
             AnimatedVisibility(message.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                    Text(message, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+                    Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(message, Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
+                        TextButton({ message = "" }, Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "Tutup pesan" }) { Text("✕") }
+                    }
+                }
+            }
+            // Warning auto-approve: satu banner global bisa ditutup, bukan tiap kartu.
+            val autoEffectiveLabels = list.filter {
+                flag("auto_on").exists() && flag("auto_${it.id}").exists()
+            }.map { it.label }
+            if (autoEffectiveLabels.isNotEmpty() && !autoBannerDismissed) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("⚠ Auto-approve ON (${autoEffectiveLabels.joinToString(", ")}): " +
+                            "kartu approval — termasuk email/MCP — diklik otomatis.",
+                            Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium)
+                        TextButton({ autoBannerDismissed = true }, Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "Tutup peringatan auto-approve" }) { Text("✕") }
+                    }
                 }
             }
             release?.let { r ->
@@ -374,8 +412,9 @@ class MainActivity : ComponentActivity() {
                     SectionTitle("Akun & keamanan")
                     val auto = remember(tick) { flag("auto_on").exists() }
                     val lock = remember(tick) { flag("lock").exists() }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto-approve global", Modifier.weight(1f)); Switch(auto, { setFlag("auto_on", it) })
+                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Auto-approve global", Modifier.weight(1f))
+                        Switch(auto, { if (it) autoConfirm = "global" else setFlag("auto_on", false) })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Kunci aplikasi", Modifier.weight(1f)); Switch(lock, { setFlag("lock", it) })
@@ -412,7 +451,7 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AccountAvatar("Muse", null)
                     Text("Belum ada akun", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("1. Tambah akun\n2. Buka akun, login\n3. Cek status, quota, dan jalur di kartu",
+                    Text("1. Tambah akun\n2. Buka akun, login\n3. Cek status, kuota, dan proxy di kartu",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Button({ showAdd = true }, Modifier.heightIn(min = 48.dp)) { Text("Tambah akun") }
                 }
@@ -447,121 +486,113 @@ class MainActivity : ComponentActivity() {
                 val status = last("status")
                 val exit = last("exit")
                 val due = runCatching { !LocalDate.parse(a.reset).isAfter(LocalDate.now()) }.getOrDefault(false)
+                // Kartu padat target 132-148dp (font normal): header 48 +
+                // kuota 36 + aksi 48 + padding/gap 16. Font scale besar
+                // boleh tumbuh (heightIn min, bukan tinggi mati).
+                // Satu Buka saja: kartu tidak clickable, tombol Buka akun.
                 key(a.id) { Card(Modifier.fillMaxWidth().fadeSlide(index + 2)
-                    .semantics { contentDescription = "Akun ${a.label}, status ${status?.get(3) ?: "belum dicek"}" }
-                    .clickable { if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a) } },
+                    .semantics { contentDescription = "Akun ${a.label}, status ${status?.get(3) ?: "belum dicek"}" },
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     border = androidx.compose.foundation.BorderStroke(1.dp,
                         if (a.id == activeId) accountAccent(a.id).copy(alpha = 0.7f)
                         else MaterialTheme.colorScheme.outlineVariant)) {
                     var cardVisible by remember(a.id) { mutableStateOf(false) }
-                    Column(Modifier.fillMaxWidth().padding(Space.lg)
+                    Column(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xs)
                         .onGloballyPositioned { c ->
                             val b = c.boundsInWindow()
                             cardVisible = b.bottom > 0f && b.top < view.height.toFloat()
                         },
-                        verticalArrangement = Arrangement.spacedBy(Space.md)) {
-                        Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                        verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             AccountAvatar(a.label, status?.get(3), a.id,
                                 remember(a.id, tick) { Avatars.load(this@MainActivity, a.id) },
                                 remember(a.id, tick) { Avatars.loadAnimated(this@MainActivity, a.id) },
                                 remember(a.id, tick) { Avatars.videoFile(this@MainActivity, a.id) },
-                                animate = cardVisible)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                                Text(a.label, style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOfNotNull(a.group,
-                                    if (a.pinned) "Pin" else null,
-                                    if (a.strict) "Ketat" else null,
-                                    if (a.id == activeId) "Sedang dipakai" else null
-                                ).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                                animate = cardVisible, size = 48.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(listOfNotNull(a.label,
+                                    if (a.pinned) "📌" else null,
+                                    if (a.id == activeId) "· dipakai" else null
+                                ).joinToString(" "),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                // Status teks + jam verifikasi, pill exit utuh.
+                                Row(horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                                    verticalAlignment = Alignment.CenterVertically) {
                                     StatusLine(status?.get(3),
                                         (status?.get(3) ?: "Belum dicek") +
                                             (status?.get(0)?.takeLast(5)?.let { " · $it" } ?: ""))
-                                    Text(if (a.type == "none") "Tanpa proxy"
-                                        else "Exit " + (exit?.get(3) ?: "belum dicek"),
-                                        Modifier.weight(1f, fill = false),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    InfoPill(if (a.type == "none") "Tanpa proxy"
+                                        else "Exit " + (exit?.get(3) ?: "belum dicek"))
                                 }
                             }
+                            OutlinedButton({ if (guard("atur-" + a.id)) editing = a },
+                                Modifier.size(48.dp)
+                                    .semantics { contentDescription = "Atur akun ${a.label}" },
+                                shape = RoundedCornerShape(ButtonRadius),
+                                contentPadding = PaddingValues(0.dp)) { Text("⚙") }
                         }
-                        val autoGlobal = remember(tick) { flag("auto_on").exists() }
-                        val autoAccount = remember(a.id, tick) { flag("auto_${a.id}").exists() }
-                        val autoEffective = autoGlobal && autoAccount
-                        Box(Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
-                            Text(when {
-                                autoEffective -> "⚠ Auto-approve ON — kartu approval diklik otomatis"
-                                autoAccount -> "Auto-approve akun ON, global OFF"
-                                autoGlobal -> "Auto-approve OFF (global ON)"
-                                else -> "Auto-approve OFF"
-                            }, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (autoEffective) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        // Ruang quota dipesan tetap: bar 8 + label 20 + gap 4.
+                        // Baris kuota: bar + teks 2 baris dipesan, kode internal
+                        // tidak tampil. Tombol Usage di baris aksi tepat di bawah.
                         val quotaInfo = remember(a.id, tick) { QuotaCache.load(this@MainActivity, a.id) }
                         val manualPct = a.quota.trim().removeSuffix("%").toIntOrNull()?.coerceIn(0, 100)
-                        Column(Modifier.fillMaxWidth().height(44.dp),
-                            verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        val unlockLast = last("unlock")
+                        val cardError = exit?.get(3) in listOf("proxy gagal", "diblokir") ||
+                            status?.get(3) in listOf("Mati", "Captcha")
+                        Column(Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             when {
                                 quotaInfo != null -> {
                                     QuotaBar(quotaInfo.percentUsed / 100f, quotaInfo.percentUsed >= 90)
-                                    Text(quotaInfo.label(), Modifier.height(20.dp),
-                                        style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    Text(quotaInfo.label() +
+                                        (unlockLast?.let { "\n" + unlockLabel(it[3]) + " · " + it[0] } ?: ""),
+                                        Modifier.heightIn(min = 28.dp),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            lineHeight = MaterialTheme.typography.bodySmall.fontSize * 1.15f),
+                                        maxLines = 2,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 manualPct != null -> {
                                     QuotaBar(manualPct / 100f)
-                                    Text("Quota manual $manualPct% terpakai" +
-                                        if (a.reset.isNotEmpty()) " · reset ${a.reset}" else "",
-                                        Modifier.height(20.dp), style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Kuota manual $manualPct% terpakai" +
+                                        (if (a.reset.isNotEmpty()) " · reset ${a.reset}" else "") +
+                                        (if (due) "\nJadwal reset manual sudah lewat" else ""),
+                                        Modifier.heightIn(min = 28.dp),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            lineHeight = MaterialTheme.typography.bodySmall.fontSize * 1.15f),
+                                        maxLines = 2,
+                                        color = if (due) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 else -> {
                                     QuotaBar(null)
-                                    Text("Quota belum terbaca (" +
-                                        remember(a.id, tick) { QuotaCache.reason(this@MainActivity, a.id) } +
-                                        ") — ketuk Buka Usage",
-                                        Modifier.height(20.dp), style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    Text("Kuota belum terbaca — " +
+                                        quotaReasonLabel(remember(a.id, tick) {
+                                            QuotaCache.reason(this@MainActivity, a.id) }) +
+                                        ".\nKetuk Usage untuk membaca kuota akun ini.",
+                                        Modifier.heightIn(min = 28.dp),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            lineHeight = MaterialTheme.typography.bodySmall.fontSize * 1.15f),
+                                        maxLines = 2,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
-                        // Ruang info/error dipesan: data terakhir tetap tampil.
-                        val unlockLast = last("unlock")
-                        val cardError = exit?.get(3) in listOf("proxy gagal", "diblokir") ||
-                            status?.get(3) in listOf("Mati", "Captcha")
-                        Box(Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
-                            Text(when {
-                                due -> "Jadwal reset manual sudah lewat · ${a.reset}"
-                                cardError -> "Terakhir: ${status?.get(3) ?: "belum dicek"}" +
-                                    (status?.get(0)?.let { " $it" } ?: "") +
-                                    " · exit ${exit?.get(3) ?: "belum dicek"} — coba lagi di bawah"
-                                unlockLast != null -> unlockLabel(unlockLast[3]) + " · " + unlockLast[0]
-                                else -> status?.let { "Terakhir dicek ${it[0]}" } ?: "Belum pernah dicek"
-                            }, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = when {
-                                    due || cardError -> MaterialTheme.colorScheme.error
-                                    unlockLast?.get(3) == "bisa" -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                })
-                        }
+                        // Satu baris aksi 48dp, satu aksi satu kata.
                         val cekRunning = unlockLast?.get(3) == "jalan" ||
                             a.id in remember(tick) { UnlockQueue.ids(this@MainActivity) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Button({ if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
+                                Slots.open(this@MainActivity, a) } },
+                                Modifier.weight(1.6f).heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Buka akun ${a.label}" },
+                                shape = RoundedCornerShape(ButtonRadius),
+                                contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                Text("Buka akun", maxLines = 1, softWrap = false) }
                             if (cekRunning) OutlinedButton({
                                 UnlockQueue.pop(this@MainActivity, a.id)
                                 UnlockStateStore.clear(this@MainActivity, a.id)
@@ -570,40 +601,51 @@ class MainActivity : ComponentActivity() {
                                 message = "Cek video ${a.label} dibatalkan, hasil tercatat"
                             }, Modifier.weight(1f).heightIn(min = 48.dp)
                                 .semantics { contentDescription = "Batal cek video ${a.label}" },
-                                shape = RoundedCornerShape(ButtonRadius)) { Text("Batal cek", maxLines = 1) }
+                                shape = RoundedCornerShape(ButtonRadius),
+                                contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Text("Batal", maxLines = 1, softWrap = false) }
                             else OutlinedButton({ if (guard("cek-" + a.id)) unlockConfirm = a },
                                 Modifier.weight(1f).heightIn(min = 48.dp)
                                     .semantics { contentDescription = "Cek video ${a.label}" },
-                                shape = RoundedCornerShape(ButtonRadius)) { Text("Cek video", maxLines = 1) }
+                                shape = RoundedCornerShape(ButtonRadius),
+                                contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Text("Video", maxLines = 1, softWrap = false) }
                             OutlinedButton({ testPath(a) }, Modifier.weight(1f).heightIn(min = 48.dp)
-                                .semantics { contentDescription = "Tes jalur ${a.label}" },
-                                shape = RoundedCornerShape(ButtonRadius), enabled = a.id !in pathBusy) {
+                                .semantics { contentDescription = "Tes proxy ${a.label}" },
+                                shape = RoundedCornerShape(ButtonRadius), enabled = a.id !in pathBusy,
+                                contentPadding = PaddingValues(horizontal = 4.dp)) {
                                 Text(when {
-                                    a.id in pathBusy -> "Tes jalur…"
-                                    cardError -> "Coba lagi"
-                                    else -> "Tes jalur"
-                                }, maxLines = 1) }
+                                    a.id in pathBusy -> "Proxy…"
+                                    cardError -> "Ulangi"
+                                    else -> "Proxy"
+                                }, maxLines = 1, softWrap = false) }
                             OutlinedButton({ if (guard("usage-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
                                 Slots.open(this@MainActivity, a, usage = true) } },
                                 Modifier.weight(1f).heightIn(min = 48.dp)
                                     .semantics { contentDescription = "Buka Usage ${a.label}" },
-                                shape = RoundedCornerShape(ButtonRadius)) { Text("Buka Usage", maxLines = 1) }
-                            OutlinedButton({ if (guard("atur-" + a.id)) editing = a },
-                                Modifier.size(48.dp)
-                                    .semantics { contentDescription = "Atur akun ${a.label}" },
                                 shape = RoundedCornerShape(ButtonRadius),
-                                contentPadding = PaddingValues(0.dp)) { Text("⚙") }
+                                contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Text("Usage", maxLines = 1, softWrap = false) }
                         }
-                        Button({ if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
-                            Slots.open(this@MainActivity, a) } },
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                .semantics { contentDescription = "Buka akun ${a.label}" },
-                            shape = RoundedCornerShape(ButtonRadius)) { Text("Buka") }
                     }
                 } }
             }
         }
 
+        autoConfirm?.let { target ->
+            val label = if (target == "global") "global (semua akun yang akunnya ON)"
+                else list.firstOrNull { it.id == target }?.label ?: target
+            AlertDialog(onDismissRequest = { autoConfirm = null },
+                title = { Text("Nyalakan auto-approve?") },
+                text = { Text("Auto-approve $label akan mengklik kartu approval secara otomatis, " +
+                    "termasuk persetujuan email dan MCP, tanpa kamu lihat dulu. " +
+                    "Hanya nyalakan kalau kamu paham risikonya.") },
+                confirmButton = { TextButton({
+                    if (target == "global") setFlag("auto_on", true) else setFlag("auto_$target", true)
+                    autoBannerDismissed = false; autoConfirm = null; tick++
+                }) { Text("Nyalakan") } },
+                dismissButton = { TextButton({ autoConfirm = null }) { Text("Batal") } })
+        }
         pendingImport?.let { parsed ->
             val overwrite = parsed.accounts.filter { n -> list.any { it.id == n.id } }
             val fresh = parsed.accounts.size - overwrite.size
@@ -611,7 +653,7 @@ class MainActivity : ComponentActivity() {
                 title = { Text("Impor ${parsed.accounts.size} akun?") },
                 text = { Text("$fresh akun baru. ${overwrite.size} akun sama akan ditimpa" +
                     (if (overwrite.isNotEmpty()) ": " + overwrite.joinToString(", ") { it.label } else "") +
-                    ". Quota, hasil cek, dan avatar ikut. Cookie/sesi login tidak ditimpa.") },
+                    ". Kuota, hasil cek, dan avatar ikut. Cookie/sesi login tidak ditimpa.") },
                 confirmButton = { TextButton({
                     pendingImport = null
                     update((parsed.accounts + list).distinctBy { it.id })
@@ -660,49 +702,66 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { editing = null },
                 title = { Text(a.label) },
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        OutlinedTextField(name, { name = it }, label = { Text("Label") })
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Label") })
                         Text("Proxy saat ini: " + proxySummary(a))
                         OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                             label = { Text("Proxy baru") },
                             supportingText = { Text(if (proxyError) "Format salah" else if (newProxy.isBlank()) "Kosong = tetap, - = tanpa proxy" else proxyHint(newProxy)) })
-                        TextButton({ pasteProxy { newProxy = it; proxyError = false } }) { Text("Tempel proxy dari clipboard") }
+                        TextButton({ pasteProxy { newProxy = it; proxyError = false } }, Modifier.heightIn(min = 48.dp)) { Text("Tempel proxy dari clipboard") }
                         val spare = parseProxy(a.backup)?.takeIf { it.type != "none" }
                         Text("Cadangan saat ini: " + (spare?.let { "${it.type}://${it.host}:${it.port}" } ?: "tidak ada"))
                         OutlinedTextField(newBackup, { newBackup = it; backupError = false }, isError = backupError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done), label = { Text("Proxy cadangan baru") },
                             supportingText = { Text(if (backupError) "Format salah atau belum ada proxy utama" else if (newBackup.isBlank()) "Kosong = tetap, - = hapus" else proxyHint(newBackup)) })
-                        TextButton({ pasteProxy { newBackup = it; backupError = false } }) { Text("Tempel cadangan dari clipboard") }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Tolak jika exit gagal", Modifier.weight(1f)); Switch(strict, { strict = it })
+                        TextButton({ pasteProxy { newBackup = it; backupError = false } }, Modifier.heightIn(min = 48.dp)) { Text("Tempel cadangan dari clipboard") }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Blokir kalau proxy gagal", Modifier.weight(1f))
+                            Switch(strict, { strict = it })
                         }
-                        if (strict) Text("Proxy cadangan tidak dipakai. Akun tanpa proxy ditolak.",
-                            style = MaterialTheme.typography.bodySmall)
-                        Row {
+                        Text("Proxy gagal = halaman diblokir, app tidak memakai IP asli. " +
+                            "Proxy cadangan tidak dipakai dan akun tanpa proxy ditolak.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Grup", style = MaterialTheme.typography.labelLarge)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             listOf("Utama", "Farm", "Bebas").forEach { g ->
-                                TextButton({ group = g }) { Text(if (group == g) "[$g]" else g) }
+                                Chip(g, group == g) { group = g }
                             }
                         }
-                        Row { Switch(pinned, { pinned = it }); Text("  Pin di atas") }
-                        Row {
-                            TextButton({ update(move(list, a, -1)) }) { Text("Naik") }
-                            TextButton({ update(move(list, a, 1)) }) { Text("Turun") }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Pin di atas", Modifier.weight(1f))
+                            Switch(pinned, { pinned = it })
                         }
-                        TextButton({ editing = null; logFor = a.id }) { Text("Lihat log") }
-                        TextButton({ cookieFor = a.id; editing = null; cookies.launch(arrayOf("*/*")) }) { Text("Impor cookie") }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            OutlinedButton({ update(move(list, a, -1)) },
+                                Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Naik") }
+                            OutlinedButton({ update(move(list, a, 1)) },
+                                Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Turun") }
+                        }
+                        TextButton({ editing = null; logFor = a.id }, Modifier.heightIn(min = 48.dp)) { Text("Lihat log") }
+                        TextButton({ cookieFor = a.id; editing = null; cookies.launch(arrayOf("*/*")) }, Modifier.heightIn(min = 48.dp)) { Text("Impor cookie") }
                         Text(remember(a.id, tick) { QuotaCache.load(this@MainActivity, a.id) }
-                            ?.label() ?: ("Quota belum terbaca (" +
-                                QuotaCache.reason(this@MainActivity, a.id) +
-                                "). Buka akun ini, lalu Settings → Usage di muse.ai."),
+                            ?.label() ?: ("Kuota belum terbaca — " +
+                                quotaReasonLabel(QuotaCache.reason(this@MainActivity, a.id)) +
+                                ". Ketuk Buka Usage."),
                             style = MaterialTheme.typography.bodySmall)
                         TextButton({ editing = null; Recent.mark(this@MainActivity, a.id)
                             Slots.open(this@MainActivity, a, usage = true) }) { Text("Buka Usage") }
                         OutlinedTextField(quota, { quota = it }, label = { Text("Kuota % terpakai (manual, fallback)") })
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })
-                        Row { Switch(auto, { setFlag("auto_${a.id}", it) }); Text("  Auto-approve akun ini") }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto-approve akun ini", Modifier.weight(1f))
+                            Switch(auto, { if (it) autoConfirm = a.id else setFlag("auto_${a.id}", false) })
+                        }
                         TextButton({ update(list.filter { it.id != a.id }); flag("cookies_${a.id}").delete(); Avatars.delete(this@MainActivity, a.id); QuotaCache.delete(this@MainActivity, a.id); Slots.reset(this@MainActivity, a.id); setFlag("auto_${a.id}", false); editing = null }) { Text("Hapus akun", color = MaterialTheme.colorScheme.error) }
                     }
                 },

@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.JavascriptInterface
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.graphics.Color
@@ -489,6 +490,37 @@ open class SlotActivity : Activity() {
     private val probing = AtomicBoolean(false)
 
     private var placeholder: android.view.View? = null
+    private var webWrap: FrameLayout? = null
+    private var loadingOverlay: LinearLayout? = null
+    private var loadingText: TextView? = null
+
+    /** Overlay loading di atas WebView: fase tampil sampai first paint /
+     *  halaman selesai, tidak pernah hitam kosong. */
+    private fun showLoading(phase: String) {
+        val wrap = webWrap ?: return
+        if (loadingOverlay == null) {
+            val d = resources.displayMetrics.density
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setPadding((24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt())
+                setBackgroundColor(Color.rgb(16, 15, 20))
+            }
+            box.addView(ProgressBar(this))
+            loadingText = TextView(this).apply {
+                setTextColor(Color.rgb(242, 239, 247)); textSize = 15f
+                gravity = android.view.Gravity.CENTER
+                setPadding(0, (16 * d).toInt(), 0, 0)
+            }
+            box.addView(loadingText)
+            box.addView(skeleton(this))
+            loadingOverlay = box
+            wrap.addView(box, FrameLayout.LayoutParams(-1, -1))
+        }
+        loadingText?.text = phase
+        loadingOverlay?.visibility = android.view.View.VISIBLE
+    }
+    private fun hideLoading() { loadingOverlay?.visibility = android.view.View.GONE }
 
     private fun showSkeleton(show: Boolean) {
         placeholder?.let { root.removeView(it) }
@@ -516,6 +548,7 @@ open class SlotActivity : Activity() {
         retry?.let { root.removeView(it) }
         retry = null
         status.text = "Mengecek proxy..."
+        showLoading("Mengecek proxy akun ini…")
         val f = Forwarder(a,
             {
                 AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it")
@@ -566,7 +599,10 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(avatarRetry)
         handler.removeCallbacks(unlockPoll)
         if (unlockPhase != 0) unlockFinish("proxy-gagal")
-        web?.let { it.stopLoading(); root.removeView(it); it.destroy() }
+        hideLoading()
+        web?.let { it.stopLoading(); it.destroy() }
+        webWrap?.let { root.removeView(it) }
+        webWrap = null; loadingOverlay = null; loadingText = null
         web = null
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
         Events.add(this, accountId, "exit", "diblokir")
@@ -626,7 +662,10 @@ open class SlotActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.webViewClient = object : WebViewClient() {
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) AppLog.add(applicationContext, "ERROR", "halaman", accountId, "gagal dimuat, error ${error.errorCode}")
+                if (request.isForMainFrame) {
+                    AppLog.add(applicationContext, "ERROR", "halaman", accountId, "gagal dimuat, error ${error.errorCode}")
+                    showLoading("Halaman gagal dimuat. Ketuk ↻ untuk coba lagi.")
+                }
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                 if (request.isForMainFrame) AppLog.add(applicationContext, "WARN", "sesi", accountId, "HTTP ${response.statusCode}")
@@ -637,8 +676,11 @@ open class SlotActivity : Activity() {
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 lastHost = Uri.parse(url).host?.lowercase() ?: lastHost
+                showLoading("Memuat halaman Muse…")
             }
             override fun onPageFinished(view: WebView, url: String) {
+                // First paint selesai: overlay turun, halaman interaktif.
+                hideLoading()
                 lastHost = Uri.parse(url).host?.lowercase() ?: ""
                 // Host only: paths and queries can carry tokens.
                 AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
@@ -647,7 +689,12 @@ open class SlotActivity : Activity() {
                 else if (onMuse(url)) captureQuota(view)
             }
         }
-        root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
+        w.setBackgroundColor(Color.rgb(16, 15, 20))
+        val wrap = FrameLayout(this)
+        wrap.addView(w, FrameLayout.LayoutParams(-1, -1))
+        webWrap = wrap
+        root.addView(wrap, LinearLayout.LayoutParams(-1, 0, 1f))
+        showLoading("Memuat halaman Muse…")
         trackProgress(w)
         applyCookies(a.id)
         lastHost = Uri.parse(HOME).host?.lowercase() ?: ""

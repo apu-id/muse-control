@@ -24,7 +24,7 @@ data class QuotaInfo(
         val time = if (checkedAt > 0)
             SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(checkedAt)) else ""
         return listOfNotNull(
-            "Quota $percentUsed% terpakai · sisa $percentLeft%",
+            "Kuota $percentUsed% terpakai · sisa $percentLeft%",
             reset.takeIf { it.isNotEmpty() }?.let { "reset $it" },
             tier.takeIf { it.isNotEmpty() },
             time.takeIf { it.isNotEmpty() }?.let { "dicek $it" },
@@ -132,3 +132,13 @@ if(settings){settings.click();return 'klik-settings';}
 return 'settings-tidak-ketemu';
 }catch(e){return 'js-error'}})()
 """.trimIndent()
+
+/** Alasan quota belum terbaca dalam bahasa manusia; kode internal
+ *  (belum-buka-usage dll) tidak pernah tampil ke user. Murni buat test. */
+fun quotaReasonLabel(code: String): String = when {
+    code == "belum-buka-usage" || code.isEmpty() -> "halaman Usage belum dibuka"
+    code == "label-tidak-ketemu" -> "label kuota tidak ketemu di halaman Usage"
+    code == "persen-tidak-ketemu" -> "persen kuota tidak ketemu di halaman Usage"
+    code.startsWith("host-salah") -> "halaman Usage belum terbuka di akun ini"
+    else -> "belum berhasil dibaca"
+}
