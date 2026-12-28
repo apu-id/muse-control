@@ -22,3 +22,10 @@
 - [ ] File acak ditolak sebagai cookie.
 - [ ] Pin, Naik/Turun, grup, dan pencarian benar setelah aplikasi dibuka ulang.
 - [ ] Backup harian: setelah sekitar 1 hari status berhasil, dan file bisa diimpor.
+
+## Log (0.5)
+- [ ] Buka akun: muncul log slot dan halaman. Proxy port salah: muncul ERROR proxy.
+- [ ] Filter per akun dan per level benar.
+- [ ] Salin, Bagikan, Ekspor menghasilkan isi yang sama dengan filter.
+- [ ] Hapus per akun tidak menghapus log akun lain.
+- [ ] Periksa file ekspor: tidak ada password, cookie, token, OTP, atau URL lengkap.
