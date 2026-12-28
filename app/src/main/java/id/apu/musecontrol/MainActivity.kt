@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
             AnimatedVisibility(showAdd) { Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Label akun") }, singleLine = true)
-                    OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    OutlinedTextField(proxy, { proxy = it }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 3,
                         visualTransformation = MaskProxyPassword,
                         label = { Text("Proxy (kosong = tanpa)") }, placeholder = { Text("wss://host/ws?k=token") })
                     Button({
@@ -271,14 +271,14 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         OutlinedTextField(name, { name = it }, label = { Text("Label") })
                         Text("Proxy saat ini: " + if (a.type == "none") "tanpa" else "${a.type}://${a.host}:${a.port}" +
-                            if (a.user.isEmpty()) "" else " (pakai login)")
-                        OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = true,
+                            (if (a.type == "ws" || a.type == "wss") a.path else "") + if (a.user.isEmpty()) "" else " (pakai login)")
+                        OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword,
                             label = { Text("Proxy baru") },
                             supportingText = { Text(if (proxyError) "Format salah" else "Kosong = tetap, - = tanpa proxy") })
                         val spare = parseProxy(a.backup)?.takeIf { it.type != "none" }
                         Text("Cadangan saat ini: " + (spare?.let { "${it.type}://${it.host}:${it.port}" } ?: "tidak ada"))
-                        OutlinedTextField(newBackup, { newBackup = it; backupError = false }, isError = backupError, singleLine = true,
+                        OutlinedTextField(newBackup, { newBackup = it; backupError = false }, isError = backupError, singleLine = false, maxLines = 3,
                             visualTransformation = MaskProxyPassword, label = { Text("Proxy cadangan baru") },
                             supportingText = { Text(if (backupError) "Format salah atau belum ada proxy utama" else "Kosong = tetap, - = hapus") })
                         Row(verticalAlignment = Alignment.CenterVertically) {
