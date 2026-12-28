@@ -15,6 +15,11 @@ class RulesTest {
         assertEquals(1080, parseProxy("socks5://u:p@host:1080")!!.port)
         assertNull(parseProxy("host:1080"))
         assertNull(parseProxy("http://host:70000"))
+        val w = parseProxy("wss://jp.example/ws?k=dummy")!!
+        assertEquals("wss", w.type); assertEquals(443, w.port); assertEquals("/ws", w.path); assertEquals("dummy", w.pass)
+        assertEquals("dummy", parseProxy("wss://dummy@jp.example")!!.pass)
+        assertEquals(8443, parseProxy("wss://jp.example:8443/tunnel?k=dummy")!!.port)
+        assertNull(parseProxy("wss://"))
     }
 
     @Test fun cookieParsing() {
