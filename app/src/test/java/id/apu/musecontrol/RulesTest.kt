@@ -23,6 +23,34 @@ class RulesTest {
         assertEquals(0, compareVersions("0.6.4", "v0.6.4-beta"))
         assertTrue(compareVersions("0.6.3", "0.6.4") < 0)
         assertTrue(compareVersions("0.7.0.0.1-beta", "0.7.0-beta") > 0)
+        assertTrue(compareVersions("0.7.0.0.2-beta", "0.7.0.0.1-beta") > 0)
+    }
+
+    @Test fun updaterAntiDowngradeDanSha() {
+        assertTrue(isNewerRelease("0.7.0.0.2-beta", "0.7.0.0.1-beta"))
+        assertFalse(isNewerRelease("0.7.0.0.1-beta", "0.7.0.0.1-beta"))
+        assertFalse(isNewerRelease("0.7.0-beta", "0.7.0.0.1-beta"))
+        assertFalse(isNewerRelease("0.6.9-beta", "0.7.0.0.2-beta"))
+        val hex = sha256Hex("abc".toByteArray())
+        assertEquals(64, hex.length)
+        assertEquals(hex, parseSha256("$hex  muse-control.apk"))
+        assertEquals(hex, parseSha256(hex.uppercase()))
+        assertNull(parseSha256("bukan-hash"))
+        assertNull(parseSha256(""))
+        assertNull(parseSha256("abcd  muse-control.apk"))
+    }
+
+    @Test fun transferFormat() {
+        // Parse JSON-nya sendiri tidak dites di sini (org.json tidak ada di
+        // unit test lokal); yang dites logika murni allowlist-nya.
+        assertEquals(2, Transfer.FORMAT)
+        assertTrue(Transfer.avatarExtAllowed("webp"))
+        assertTrue(Transfer.avatarExtAllowed("MP4"))
+        assertFalse(Transfer.avatarExtAllowed("exe"))
+        assertFalse(Transfer.avatarExtAllowed("../png"))
+        assertTrue(Transfer.unlockCodeAllowed("locked-403"))
+        assertFalse(Transfer.unlockCodeAllowed("jalan"))
+        assertFalse(Transfer.unlockCodeAllowed("isi-chat"))
     }
 
     @Test fun vaultRoundTrip() {
@@ -109,6 +137,55 @@ class RulesTest {
         assertFalse(officialExit(null))
         assertEquals("Video bisa", unlockLabel("bisa"))
         assertEquals(3, UnlockQueue.MAX)
+    }
+
+    @Test fun staleQueueDanAvatarBergerak() {
+        assertEquals(listOf("a", "b"), staleQueueIds(listOf("a", "b", "a"), 16 * 60_000L))
+        assertTrue(staleQueueIds(listOf("a"), 60_000L).isEmpty())
+        assertTrue(Avatars.isMoving("mp4-video", false))
+        assertTrue(Avatars.isMoving("webp-animasi", true))
+        assertFalse(Avatars.isMoving("webp-statis", false))
+        assertTrue(Avatars.keepExistingMoving(true, false))
+        assertFalse(Avatars.keepExistingMoving(true, true))
+        assertFalse(Avatars.keepExistingMoving(false, false))
+    }
+
+    @Test fun healthDanTesJalur() {
+        assertEquals("JP / Tokyo", parseExitJson("{\"city\":\"Tokyo\",\"country\":\"JP\"}"))
+        assertEquals("JP", parseExitJson("{\"country\":\"JP\"}"))
+        assertNull(parseExitJson("{\"city\":\"Tokyo\"}"))
+        assertNull(parseExitJson("bukan json"))
+        val h = healthSummary(listOf("muse0", "muse1", "muse5"),
+            listOf("Hidup", "Mati", "Captcha"), listOf(58, null, 12),
+            listOf("12-28 18:27" to "locked-403"))
+        assertEquals(1, h.alive); assertEquals(1, h.dead); assertEquals(1, h.captcha)
+        assertEquals(12, h.lowestQuotaLeft); assertEquals("muse5", h.lowestQuotaLabel)
+        assertTrue(h.line().contains("Masih locked"))
+        assertFalse(tapAllowed(1000, 1500)); assertTrue(tapAllowed(1000, 2000))
+        val ui = UiListState("muse", "Utama", "Hidup", true)
+        assertEquals(ui, UiListState.decode(ui.encode()))
+        assertEquals(UiListState(), UiListState.decode("x\tNgawur\tNgawur\t9").copy(query = "x"))
+    }
+
+    @Test fun logRedactionFixtureRahasia() {
+        val fake = listOf(
+            "email palsu@example.com login",
+            "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789",
+            "Cookie: sessionKey=rahasia-palsu; sid=xyz",
+            "https://contoh.test/cb?code=rahasia123&state=xyz",
+            "api_key=rahasia-palsu-123456",
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepalsu",
+            "wss://host.example/ws?k=" + "a".repeat(64))
+        for (raw in fake) {
+            val out = redact(raw)
+            assertTrue(raw, out.contains("***"))
+            for (leak in listOf("palsu@example", "rahasia", "abcdefghijklmnopqrstuvwxyz0123456789",
+                    "signaturepalsu", "a".repeat(64)))
+                assertFalse("$raw -> $out", out.contains(leak))
+        }
+        // Yang aman tetap terbaca.
+        assertEquals("exit JP / Tokyo", redact("exit JP / Tokyo"))
+        assertEquals("tokenLen=64", redact("tokenLen=64"))
     }
 
     @Test fun proxyPasteWrap() {
