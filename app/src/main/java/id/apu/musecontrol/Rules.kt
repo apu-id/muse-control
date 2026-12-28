@@ -35,19 +35,59 @@ data class ProxySpec(val type: String, val host: String = "", val port: Int = 0,
 
 /** socks5/http as before. wss://host[/path][?k=token] or wss://token@host[/path]; ws:// for local tests. */
 fun parseProxy(raw: String): ProxySpec? {
-    // Paste from a terminal may wrap the long URL with spaces/newlines; a proxy URL never contains whitespace.
-    val text = raw.filterNot { it.isWhitespace() }.trim('"', '\'')
-    if (text.isEmpty()) return ProxySpec("none")
-    Regex("^(wss?)://(?:([^:@/?]+)@)?([^:/@?]+)(?::(\\d{1,5}))?(/[^?\\s]*)?(?:\\?k=([^&\\s]+))?$").find(text)?.let { m ->
+    // Paste utuh dari terminal/clipboard sering kotor: prompt, kutip, wrap baris,
+    // tanda baca nempel di akhir, zero-width. Ambil URL pertama, buang whitespace.
+    val cleaned = raw.filterNot { it.isWhitespace() || it == '\u200b' || it == '\ufeff' }
+    if (cleaned.isEmpty()) return ProxySpec("none")
+    val found = Regex("(?i)(wss?|socks5|http)://[^\s\"'<>]+").find(cleaned)?.value ?: return null
+    var text = found.trimEnd('.', ',', ';', ':', ')', ']', '}', '>', '$', '"', '\'')
+    // Skema/host tidak case-sensitive; token tetap apa adanya.
+    text = text.replace(Regex("(?i)^(wss?|socks5|http)://")) { it.value.lowercase() }
+    Regex("^(wss?)://(?:([^:@/?]+)@)?([^:/@?]+)(?::(\\d{1,5}))?(/[^?\\s]*)?(?:\\?k=([^&\\s]+))?(?:&.*)?$").find(text)?.let { m ->
         val (type, tokenAt, host, portS, path, tokenQ) = m.destructured
         val port = portS.toIntOrNull() ?: if (type == "wss") 443 else 80
         if (port !in 1..65535) return null
-        return ProxySpec(type, host, port, "", tokenQ.ifEmpty { tokenAt }, path.ifEmpty { "/ws" })
+        val token = percentDecode(tokenQ.ifEmpty { tokenAt })
+        return ProxySpec(type, host.lowercase(), port, "", token, path.ifEmpty { "/ws" })
     }
     val m = Regex("^(socks5|http)://(?:([^:@]+):([^@]*)@)?([^:/@]+):(\\d{1,5})$").find(text) ?: return null
     val (type, user, pass, host, port) = m.destructured
     if (port.toInt() !in 1..65535) return null
-    return ProxySpec(type, host, port.toInt(), user, pass)
+    return ProxySpec(type, host.lowercase(), port.toInt(), percentDecode(user), percentDecode(pass))
+}
+
+private fun percentDecode(s: String): String {
+    if ('%' !in s) return s
+    val out = java.io.ByteArrayOutputStream(); var i = 0
+    while (i < s.length) {
+        val hex = if (s[i] == '%' && i + 2 < s.length) s.substring(i + 1, i + 3).toIntOrNull(16) else null
+        if (hex != null) { out.write(hex); i += 3 }
+        else { out.write(s[i].toString().toByteArray()); i++ }
+    }
+    return String(out.toByteArray())
+}
+
+/** Ringkasan aman buat UI/log: host/path + panjang token saja, token tidak pernah tampil. */
+fun proxySummary(p: ProxySpec): String = when (p.type) {
+    "none" -> "tanpa proxy"
+    "ws", "wss" -> "${p.type} ${p.host}:${p.port}${p.path} tokenLen=${p.pass.length}"
+    else -> "${p.type} ${p.host}:${p.port}" + if (p.user.isEmpty()) "" else " loginLen=${p.pass.length}"
+}
+fun proxySummary(a: Account): String =
+    proxySummary(ProxySpec(a.type, a.host, a.port, a.user, a.pass, a.path))
+
+/** URL kanonis buat simpan backup. Mengandung token: jangan pernah di-log. */
+fun proxyUrl(p: ProxySpec): String = when (p.type) {
+    "none" -> ""
+    "ws", "wss" -> "${p.type}://${p.host}:${p.port}${p.path}" +
+        if (p.pass.isEmpty()) "" else "?k=" + percentEncode(p.pass)
+    else -> "${p.type}://" + (if (p.user.isEmpty()) "" else "${percentEncode(p.user)}:${percentEncode(p.pass)}@") +
+        "${p.host}:${p.port}"
+}
+
+fun percentEncode(s: String): String = s.toByteArray().joinToString("") { b ->
+    val c = b.toInt() and 0xff
+    if (c.toChar().isLetterOrDigit() || c.toChar() in "-._~") c.toChar().toString() else "%%%02X".format(c)
 }
 
 /** Cards mentioning these are never auto-approved. A safety net, not a security boundary. */
@@ -103,7 +143,7 @@ fun editBackup(a: Account, input: String): Account? {
     if (text.isEmpty()) return a
     if (text == "-") return a.copy(backup = "")
     val p = parseProxy(text) ?: return null
-    return if (a.type == "none" || p.type == "none") null else a.copy(backup = text)
+    return if (a.type == "none" || p.type == "none") null else a.copy(backup = proxyUrl(p))
 }
 
 /** Returns "Mati", "Hidup" or "Belum dicek". Alive needs positive evidence. */
