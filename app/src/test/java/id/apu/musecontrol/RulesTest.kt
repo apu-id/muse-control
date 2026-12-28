@@ -4,11 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RulesTest {
+    @Test fun quotaParser() {
+        val en = parseQuotaText("Usage 42% used. Plan: Pro. Resets at Jan 5, 2026 09:00")!!
+        assertEquals(42, en.percentUsed); assertEquals(58, en.percentLeft)
+        assertEquals("Pro", en.tier); assertTrue(en.reset.contains("Jan 5"))
+        val id = parseQuotaText("Penggunaan kuota 75% terpakai. Paket: Gratis. Reset pada 5 Jan 2026")!!
+        assertEquals(75, id.percentUsed); assertEquals("Gratis", id.tier)
+        assertTrue(id.reset.contains("5 Jan"))
+        assertEquals(30, parseQuotaText("Quota: 70% remaining")!!.percentUsed)
+        assertEquals(30, parseQuotaText("Kuota tersisa 70%")!!.percentUsed)
+        assertNull(parseQuotaText("diskon 42% hari ini"))
+        assertNull(parseQuotaText("Usage tanpa persen"))
+    }
+
     @Test fun versionCompare() {
         assertTrue(compareVersions("0.6.4-beta", "0.6.3-beta") > 0)
         assertTrue(compareVersions("v1.0.0", "0.9.9") > 0)
         assertEquals(0, compareVersions("0.6.4", "v0.6.4-beta"))
         assertTrue(compareVersions("0.6.3", "0.6.4") < 0)
+        assertTrue(compareVersions("0.7.0.0.1-beta", "0.7.0-beta") > 0)
     }
 
     @Test fun vaultRoundTrip() {
