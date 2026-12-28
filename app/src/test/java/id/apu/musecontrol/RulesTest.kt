@@ -25,6 +25,7 @@ class RulesTest {
         assertTrue(compareVersions("0.7.0.0.1-beta", "0.7.0-beta") > 0)
         assertTrue(compareVersions("0.7.0.0.2-beta", "0.7.0.0.1-beta") > 0)
         assertTrue(compareVersions("0.7.0.0.3-beta", "0.7.0.0.2-beta") > 0)
+        assertTrue(compareVersions("0.7.0.0.4-beta", "0.7.0.0.3-beta") > 0)
     }
 
     @Test fun updaterAntiDowngradeDanSha() {
@@ -180,6 +181,89 @@ class RulesTest {
         assertFalse(quotaReasonLabel("label-tidak-ketemu").contains("label-tidak"))
         assertFalse(quotaReasonLabel("host-salah-contoh").contains("host-salah"))
         assertTrue(quotaReasonLabel("belum-buka-usage").contains("Usage"))
+    }
+
+    @Test fun statusTeksOnlineTanpaDot() {
+        // Tampil teks Online/Offline/Captcha, nilai internal tetap lama.
+        assertEquals("Online", statusLabel("Hidup"))
+        assertEquals("Offline", statusLabel("Mati"))
+        assertEquals("Captcha", statusLabel("Captcha"))
+        assertEquals("Belum dicek", statusLabel(null))
+        assertEquals("Belum dicek", statusLabel("Belum dicek"))
+        val h = healthSummary(listOf("a", "b"), listOf("Hidup", "Mati"),
+            listOf(null, null), emptyList())
+        assertTrue(h.compactLine().startsWith("Online 1 · Offline 1"))
+        assertTrue(h.line().startsWith("Online 1 · Offline 1"))
+    }
+
+    @Test fun sectionPengaturanCollapse() {
+        // Accordion satu terbuka: default keamanan, buka satu tutup lain.
+        assertEquals(setOf("keamanan"), SettingsSections.decode(null))
+        assertEquals(emptySet<String>(), SettingsSections.decode(""))
+        var open = SettingsSections.defaultOpen
+        open = SettingsSections.toggle(open, "backup")
+        assertEquals(setOf("backup"), open)
+        open = SettingsSections.toggle(open, "backup")
+        assertEquals(emptySet<String>(), open)
+        assertEquals(open, SettingsSections.toggle(open, "asing"))
+        // State lama multi-open migrasi ke satu, encode satu id.
+        assertEquals(setOf("keamanan"), SettingsSections.decode("keamanan,privasi"))
+        assertEquals("update", SettingsSections.encode(setOf("update")))
+        assertEquals(setOf("update"), SettingsSections.decode("update,asing"))
+        // Error auto-buka section-nya.
+        assertEquals(setOf("update"), SettingsSections.openForError("update"))
+        assertEquals(SettingsSections.defaultOpen,
+            SettingsSections.openForError("asing"))
+    }
+
+    @Test fun layoutAntiScroll() {
+        // Chrome idle 118dp, banner masalah 164dp.
+        assertEquals(118, AntiScrollLayout.chromeDp(false))
+        assertEquals(164, AntiScrollLayout.chromeDp(true))
+        assertEquals(88, AntiScrollLayout.CARD_DP)
+        // 360x740-800dp: 6-7 akun utuh idle, tetap 6 saat banner.
+        assertEquals(6, AntiScrollLayout.visibleCards(740))
+        assertEquals(7, AntiScrollLayout.visibleCards(800))
+        assertEquals(6, AntiScrollLayout.visibleCards(740, bannerProblem = true))
+        // Font 1.3 kartu tumbuh, masih 5 akun di 740dp.
+        assertEquals(104, AntiScrollLayout.cardDp(1.3f))
+        assertEquals(5, AntiScrollLayout.visibleCards(740, fontScale = 1.3f))
+        // Layar 320dp: kolom teks kartu masih 92dp, sentuh tetap 48.
+        assertEquals(92, AntiScrollLayout.cardTextWidthDp(320))
+        assertEquals(48, AntiScrollLayout.TOUCH_DP)
+        // Kuota satu baris ringkas kartu padat.
+        val q = parseQuotaText(
+            "Usage 19% used Resets Jan 4 Additional tokens Never expires")!!
+        assertEquals("Kuota sisa 81% · reset 4 Jan · +token", q.shortLabel())
+    }
+
+    @Test fun kuotaIndonesiaDanHeaderRingkas() {
+        // Bukti video v0.7.0.0.3: "19% used Additional tokens Never
+        // expires" + reset Jan 4 harus tampil Indonesia penuh.
+        val q = parseQuotaText(
+            "Usage 19% used Resets Jan 4 Additional tokens Never expires")!!
+        assertEquals(19, q.percentUsed); assertEquals(81, q.percentLeft)
+        assertEquals("token tambahan tidak kedaluwarsa", q.additional)
+        assertFalse(q.reset.contains("Additional"))
+        val label = q.label()
+        assertTrue(label.contains("Kuota terpakai 19%"))
+        assertTrue(label.contains("sisa 81%"))
+        assertTrue(label.contains("reset 4 Jan"))
+        assertTrue(label.contains("token tambahan tidak kedaluwarsa"))
+        for (en in listOf("used", "Additional", "Never", "expires"))
+            assertFalse(label, label.contains(en))
+        assertEquals("5 Mei 2026", normalizeQuotaReset("May 5, 2026"))
+        assertEquals("4 Jan", normalizeQuotaReset("Jan 4"))
+        assertEquals("Gratis", normalizeQuotaTier("Free"))
+        // Ringkasan header maks 2 baris, Belum dicek tidak disembunyikan.
+        val h = healthSummary(listOf("muse0", "muse1"),
+            listOf(null, "Hidup"), listOf(81, null), emptyList())
+        assertEquals(1, h.unchecked)
+        assertTrue(h.compactLine().lines().size <= 2)
+        assertTrue(h.compactLine().contains("Belum dicek 1"))
+        // Filter status Belum dicek persisten.
+        val ui = UiListState("", "Semua", "Belum dicek", false)
+        assertEquals(ui, UiListState.decode(ui.encode()))
     }
 
     @Test fun logRedactionFixtureRahasia() {
