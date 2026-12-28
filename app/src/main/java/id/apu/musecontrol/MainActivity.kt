@@ -159,6 +159,17 @@ class MainActivity : ComponentActivity() {
         var statusFilter by remember { mutableStateOf<String?>(null) }
         val statuses = events.filter { it[2] == "status" }.associate { it[1] to it[3] }
         var showAdd by remember { mutableStateOf(false) }
+        var unlockConfirm by remember { mutableStateOf<Account?>(null) }
+        var bulkConfirm by remember { mutableStateOf(false) }
+        var bulkRunning by remember { mutableStateOf(false) }
+        // Bulk serial: slot selesai -> balik Main -> buka antrian berikutnya (maks 3).
+        LaunchedEffect(tick, bulkRunning) {
+            if (!bulkRunning) return@LaunchedEffect
+            val nextId = UnlockQueue.peek(this@MainActivity)
+            val next = list.firstOrNull { it.id == nextId }
+            if (next == null) { bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Unlock bulk selesai, hasil di tiap kartu" }
+            else { Recent.mark(this@MainActivity, next.id); Slots.open(this@MainActivity, next, unlock = true) }
+        }
         var showSettings by remember { mutableStateOf(false) }
         var release by remember { mutableStateOf<ReleaseInfo?>(null) }
         var updateMsg by remember { mutableStateOf("") }
@@ -222,6 +233,12 @@ class MainActivity : ComponentActivity() {
                 Button({ showAdd = !showAdd }, Modifier.weight(1f)) { Text(if (showAdd) "Tutup" else "+ Akun") }
                 OutlinedButton({ showSettings = !showSettings }, Modifier.weight(1f)) { Text(if (showSettings) "Tutup" else "Pengaturan") }
                 OutlinedButton({ logFor = "" }) { Text("Log") }
+            }
+            if (list.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({ bulkConfirm = true }, Modifier.weight(1f), enabled = !bulkRunning) {
+                    Text(if (bulkRunning) "Unlock bulk jalan…" else "Unlock video (maks 3 akun hidup)")
+                }
+                if (bulkRunning) TextButton({ bulkRunning = false; UnlockQueue.clear(this@MainActivity); message = "Antrian unlock dibatalkan" }) { Text("Batal antrian") }
             }
             AnimatedVisibility(message.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -378,6 +395,7 @@ class MainActivity : ComponentActivity() {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                             StatusLine(status?.get(3), status?.get(3) ?: "Belum dicek")
+                            TextButton({ unlockConfirm = a }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Unlock") }
                             TextButton({ editing = a }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Atur") }
                         }
                         Text(status?.let { "Terakhir dicek ${it[0]}" } ?: "Belum pernah dicek",
@@ -389,12 +407,39 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodySmall,
                             color = if (due) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 60.dp))
+                        last("unlock")?.let { Text(unlockLabel(it[3]) + " · " + it[0], style = MaterialTheme.typography.bodySmall,
+                            color = if (it[3] == "bisa") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 60.dp)) }
                         last("cookie")?.let { Text("${it[3]} · ${it[0]}", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 60.dp)) }
                     }
                 } }
             }
+        }
+
+        unlockConfirm?.let { a ->
+            AlertDialog(onDismissRequest = { unlockConfirm = null },
+                title = { Text("Unlock video ${a.label}?") },
+                text = { Text("Flow adaptif: cek exit negara resmi, status login/captcha, kirim pesan unlock sekali, tes video sekali. Gagal berhenti, tidak spam. Akun tanpa proxy / exit bukan resmi tidak dikirim apa pun.") },
+                confirmButton = { TextButton({ unlockConfirm = null; UnlockQueue.clear(this@MainActivity); Recent.mark(this@MainActivity, a.id); Slots.open(this@MainActivity, a, unlock = true) }) { Text("Gas unlock") } },
+                dismissButton = { TextButton({ unlockConfirm = null }) { Text("Batal") } })
+        }
+        if (bulkConfirm) {
+            val targets = list.filter { statuses[it.id] == "Hidup" }.take(UnlockQueue.MAX)
+            AlertDialog(onDismissRequest = { bulkConfirm = false },
+                title = { Text("Unlock bulk ${targets.size} akun?") },
+                text = { Text(if (targets.isEmpty()) "Tidak ada akun berstatus Hidup. Buka akunnya dulu sampai status Hidup."
+                    else "Serial satu-satu, maks 3: " + targets.joinToString(", ") { it.label } + ". Tiap akun flow adaptif sendiri, gagal berhenti di akun itu, lanjut antrian berikutnya.") },
+                confirmButton = { TextButton({
+                    bulkConfirm = false
+                    if (targets.isNotEmpty()) {
+                        UnlockQueue.set(this@MainActivity, targets.map { it.id })
+                        bulkRunning = true
+                        tick++
+                    }
+                }, enabled = targets.isNotEmpty()) { Text("Gas bulk") } },
+                dismissButton = { TextButton({ bulkConfirm = false }) { Text("Batal") } })
         }
 
         editing?.let { a ->

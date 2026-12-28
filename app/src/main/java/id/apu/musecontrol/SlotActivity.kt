@@ -57,6 +57,15 @@ open class SlotActivity : Activity() {
     // dulu ketelan JS sehingga log avatar nol). Bridge cukup baca cache ini.
     @Volatile private var lastHost = ""
     private var avatarBridge: AvatarBridge? = null
+    // Unlock video adaptif per akun: fase 0 diam, 1 kirim pesan, 2 tunggu balasan,
+    // 3 kirim tes, 4 tunggu hasil. Tiap pesan dikirim sekali; gagal = berhenti.
+    private var unlockMode = false
+    private var unlockPhase = 0
+    private var unlockTries = 0
+    private var unlockDeadline = 0L
+    private var unlockSentAt = 0L
+    private var unlockSawBusy = false
+    private var lastExit: String? = null
     private val avatarPingLogged = AtomicBoolean(false)
 
     private val approve = object : Runnable {
@@ -206,12 +215,101 @@ open class SlotActivity : Activity() {
         }
     }
 
+
+    private fun unlockLog(msg: String) = AppLog.add(applicationContext, "INFO", "unlock", accountId, msg)
+
+    private fun unlockFinish(code: String) {
+        if (unlockPhase == 0 && code != "tanpa-proxy" && code != "proxy-gagal") return
+        unlockPhase = 0
+        handler.removeCallbacks(unlockPoll)
+        Events.add(this, accountId, "unlock", code)
+        status.text = "${accountLabel} | " + unlockLabel(code)
+        UnlockQueue.pop(applicationContext, accountId)
+        handler.postDelayed({ if (!isDestroyed) home() }, 2500)
+    }
+
+    private val unlockPoll = object : Runnable {
+        override fun run() {
+            val w = web ?: return
+            if (unlockPhase == 0) return
+            val now = System.currentTimeMillis()
+            if (now > unlockDeadline) { unlockFinish("belum-jelas"); return }
+            when (unlockPhase) {
+                1, 3 -> unlockSend(w)
+                2, 4 -> w.evaluateJavascript(UNLOCK_RESULT_JS) { raw ->
+                    val code = (raw ?: "").trim('"')
+                    when {
+                        unlockPhase == 4 && (code == "bisa" || code == "locked-403") -> unlockFinish(code)
+                        code == "sibuk" -> { unlockSawBusy = true; handler.postDelayed(this, 4000) }
+                        code == "siap" && (unlockSawBusy || now - unlockSentAt > 20_000) -> {
+                            if (unlockPhase == 2) {
+                                unlockPhase = 3; unlockTries = 0; unlockSawBusy = false
+                                unlockDeadline = now + 60_000
+                                w.evaluateJavascript(UNLOCK_BASELINE_JS) {}
+                                unlockLog("balasan unlock selesai, kirim tes video sekali")
+                                handler.postDelayed(this, 1000)
+                            } else handler.postDelayed(this, 4000)
+                        }
+                        else -> handler.postDelayed(this, 4000)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unlockSend(w: WebView) {
+        if (!onMuse(w.url)) { handler.postDelayed(unlockPoll, 3000); return }
+        if (lastStatus == "Captcha") { unlockFinish("captcha"); return }
+        if (lastStatus == "Mati") { unlockFinish("perlu-login"); return }
+        if (lastStatus != "Hidup") { handler.postDelayed(unlockPoll, 3000); return }
+        val text = if (unlockPhase == 1) UNLOCK_PHRASE else UNLOCK_TEST
+        w.evaluateJavascript(unlockSendJs(JSONObject.quote(text))) { raw ->
+            if ((raw ?: "").trim('"') != "terisi") {
+                if (++unlockTries >= 2) unlockFinish("composer-tidak-ada")
+                else handler.postDelayed(unlockPoll, 5000)
+                return@evaluateJavascript
+            }
+            handler.postDelayed({
+                if (unlockPhase == 0) return@postDelayed
+                w.evaluateJavascript(UNLOCK_CLICK_JS) { clicked ->
+                    if ((clicked ?: "").trim('"') == "terkirim") {
+                        unlockSentAt = System.currentTimeMillis()
+                        unlockSawBusy = false
+                        unlockLog(if (unlockPhase == 1) "pesan unlock terkirim sekali" else "tes video terkirim sekali")
+                        unlockPhase = if (unlockPhase == 1) 2 else 4
+                        unlockDeadline = unlockSentAt + if (unlockPhase == 2) 120_000 else 240_000
+                        handler.postDelayed(unlockPoll, 4000)
+                    } else if (++unlockTries >= 2) unlockFinish("kirim-gagal")
+                    else handler.postDelayed(unlockPoll, 5000)
+                }
+            }, 900)
+        }
+    }
+
+    private fun unlockStart() {
+        if (!unlockMode || unlockPhase != 0) return
+        when {
+            account.type == "none" -> { unlockPhase = 1; unlockFinish("tanpa-proxy") }
+            lastExit == null -> { unlockPhase = 1; unlockFinish("proxy-gagal") }
+            !officialExit(lastExit) -> { unlockPhase = 1; unlockFinish("exit-bukan-resmi") }
+            else -> {
+                unlockPhase = 1; unlockTries = 0
+                unlockDeadline = System.currentTimeMillis() + 90_000
+                Events.add(this, accountId, "unlock", "jalan")
+                unlockLog("unlock mulai, exit resmi")
+                status.text = "${accountLabel} | Unlock jalan…"
+                handler.postDelayed(unlockPoll, 4000)
+            }
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
         // Read the stored account, so a task restored from Recents never uses an outdated proxy.
         val a = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
         if (a == null) { finish(); return }
+        unlockMode = intent.getBooleanExtra("unlock", false)
         accountId = a.id
         accountLabel = a.label
         account = a
@@ -236,7 +334,8 @@ open class SlotActivity : Activity() {
         root.addView(bar)
         setContentView(root)
         if (a.type == "none") {
-            if (a.strict) blockExit("akun tanpa proxy") else load(a)
+            if (unlockMode) { unlockStart(); if (!a.strict) load(a) }
+            else if (a.strict) blockExit("akun tanpa proxy") else load(a)
             return
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
@@ -326,6 +425,8 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(approve)
         handler.removeCallbacks(health)
         handler.removeCallbacks(avatarRetry)
+        handler.removeCallbacks(unlockPoll)
+        if (unlockMode && unlockPhase != 0) { unlockPhase = 0; Events.add(this, accountId, "unlock", "proxy-gagal"); UnlockQueue.pop(applicationContext, accountId) }
         web?.let { it.stopLoading(); root.removeView(it); it.destroy() }
         web = null
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
@@ -355,10 +456,12 @@ open class SlotActivity : Activity() {
                 if (isDestroyed || f !== forwarder || f.blocked) return@runOnUiThread
                 result.exceptionOrNull()?.let { AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${it.javaClass.simpleName}") }
                 val exit = result.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
+                lastExit = exit
+                if (exit == null && unlockMode) { unlockStart(); return@runOnUiThread }
                 if (exit == null && a.strict) { blockExit("cek exit gagal"); return@runOnUiThread }
                 Events.add(this, a.id, "exit", exit ?: "proxy gagal")
                 if (exit == null) { showSkeleton(false); status.text = "Proxy mati: halaman tidak dimuat"; if (web == null) showRetry() }
-                else { status.text = "${a.label} | exit: $exit"; if (web == null) load(a) }
+                else { status.text = "${a.label} | exit: $exit"; if (web == null) load(a); unlockStart() }
             }
         }
     }
@@ -430,6 +533,6 @@ open class SlotActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
-    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000); handler.removeCallbacks(health); if (web != null && account.strict) handler.post(health) }
-    override fun onPause() { handler.removeCallbacks(avatarRetry); handler.removeCallbacks(health); handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000); handler.removeCallbacks(health); if (web != null && account.strict) handler.post(health); if (unlockPhase != 0) { handler.removeCallbacks(unlockPoll); handler.postDelayed(unlockPoll, 2000) } }
+    override fun onPause() { handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry); handler.removeCallbacks(health); handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
 }
