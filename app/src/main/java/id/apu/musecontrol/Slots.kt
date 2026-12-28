@@ -28,6 +28,14 @@ object Slots {
         AppLog.add(context, "INFO", "slot", id, "slot $slot dihentikan")
     }
 
+    /** Kills one account's slot but keeps the assignment, so the next open restarts that same task. */
+    fun stop(context: Context, id: String) {
+        if (!clean) { kill(context, ":slot"); clean = true; return }
+        val slot = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == id }?.key ?: return
+        kill(context, ":slot$slot")
+        AppLog.add(context, "INFO", "slot", id, "slot $slot dihentikan")
+    }
+
     fun open(context: Context, a: Account) {
         // After a main-process restart the slot contents are unknown, so reset them all.
         if (!clean) { kill(context, ":slot"); clean = true }

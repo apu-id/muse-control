@@ -230,12 +230,19 @@ class MainActivity : ComponentActivity() {
             var name by remember(a.id) { mutableStateOf(a.label) }
             var group by remember(a.id) { mutableStateOf(a.group) }
             var pinned by remember(a.id) { mutableStateOf(a.pinned) }
+            var newProxy by remember(a.id) { mutableStateOf("") }
+            var proxyError by remember(a.id) { mutableStateOf(false) }
             val auto = remember(tick) { flag("auto_${a.id}").exists() }
             AlertDialog(onDismissRequest = { editing = null },
                 title = { Text(a.label) },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         OutlinedTextField(name, { name = it }, label = { Text("Label") })
+                        Text("Proxy saat ini: " + if (a.type == "none") "tanpa" else "${a.type}://${a.host}:${a.port}" +
+                            if (a.user.isEmpty()) "" else " (pakai login)")
+                        OutlinedTextField(newProxy, { newProxy = it; proxyError = false }, isError = proxyError, singleLine = true,
+                            label = { Text("Proxy baru") },
+                            supportingText = { Text(if (proxyError) "Format salah" else "Kosong = tetap, - = tanpa proxy") })
                         Row {
                             listOf("Utama", "Farm", "Bebas").forEach { g ->
                                 TextButton({ group = g }) { Text(if (group == g) "[$g]" else g) }
@@ -255,9 +262,19 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 confirmButton = {
-                    TextButton({
-                        update(list.map { if (it.id == a.id) it.copy(label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
+                    TextButton(save@{
+                        val edited = editProxy(a, newProxy)
+                        if (edited == null) { proxyError = true; return@save }
+                        val changed = edited != a
+                        update(list.map { if (it.id == a.id) it.copy(type = edited.type, host = edited.host, port = edited.port,
+                            user = edited.user, pass = edited.pass, label = name.trim().ifEmpty { it.label }, group = group, pinned = pinned,
                             quota = quota.trim(), reset = reset.trim()) else it })
+                        if (changed) {
+                            Slots.stop(this@MainActivity, a.id)
+                            Events.add(this@MainActivity, a.id, "exit", "belum dicek")
+                            Events.add(this@MainActivity, a.id, "status", "Belum dicek")
+                            tick++
+                        }
                         editing = null
                     }) { Text("Simpan") }
                 })

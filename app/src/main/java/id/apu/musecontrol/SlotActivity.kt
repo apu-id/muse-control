@@ -63,19 +63,36 @@ open class SlotActivity : Activity() {
         return u.scheme == "https" && (u.host == "muse.ai" || u.host?.endsWith(".muse.ai") == true)
     }
 
+    private var lastStatus = ""
+
+    private fun report(value: String) {
+        if (value == lastStatus) return
+        lastStatus = value
+        Events.add(this, accountId, "status", value)
+    }
+
     private fun checkStatus(w: WebView) {
         val url = w.url ?: return
-        if (url.contains("checkpoint") || url.contains("captcha")) Events.add(this, accountId, "status", "Captcha")
-        else if (!onMuse(url)) Events.add(this, accountId, "status", "Mati")
-        else w.evaluateJavascript("[...document.querySelectorAll('button,a,[role=button]')].some(e=>" +
-            "/^(continue with meta|log ?in|masuk)$/i.test((e.innerText||'').trim()))") {
-            Events.add(this, accountId, "status", if (it == "true") "Mati" else "Hidup")
+        if (url.contains("checkpoint") || url.contains("captcha")) report("Captcha")
+        else if (!onMuse(url)) report("Mati")
+        else w.evaluateJavascript(STATUS_JS) { report(it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek") }
+    }
+
+    // The site changes pages without reloading, so check repeatedly while visible.
+    private val watch = object : Runnable {
+        override fun run() {
+            val w = web ?: return
+            if (w.progress == 100) checkStatus(w)
+            handler.postDelayed(this, 5000)
         }
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val a = Account.from(JSONObject(intent.getStringExtra("account")!!))
+        val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
+        // Read the stored account, so a task restored from Recents never uses an outdated proxy.
+        val a = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
+        if (a == null) { finish(); return }
         accountId = a.id
         accountLabel = a.label
         // Must run before any WebView or CookieManager use in this process.
@@ -151,7 +168,6 @@ open class SlotActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 // Host only: paths and queries can carry tokens.
                 AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
-                handler.postDelayed({ if (!isDestroyed) checkStatus(view) }, 6000)
             }
         }
         root.addView(w, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -159,6 +175,8 @@ open class SlotActivity : Activity() {
         w.loadUrl(HOME)
         handler.removeCallbacks(approve)
         handler.postDelayed(approve, 5000)
+        handler.removeCallbacks(watch)
+        handler.postDelayed(watch, 6000)
     }
 
     private fun applyCookies(id: String) {
@@ -179,6 +197,6 @@ open class SlotActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }
-    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000) }
-    override fun onPause() { handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
+    override fun onResume() { super.onResume(); web?.onResume(); handler.removeCallbacks(watch); handler.postDelayed(watch, 3000); handler.removeCallbacks(approve); handler.postDelayed(approve, 5000) }
+    override fun onPause() { handler.removeCallbacks(watch); handler.removeCallbacks(approve); web?.onPause(); CookieManager.getInstance().flush(); super.onPause() }
 }

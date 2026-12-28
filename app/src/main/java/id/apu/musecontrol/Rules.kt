@@ -78,3 +78,23 @@ fun parseCookies(text: String, now: Long): Pair<List<Pair<String, String>>, Int>
     }
     return out to skipped
 }
+
+/** Blank keeps the proxy, "-" removes it, anything else must be a full proxy URL. Null means invalid. */
+fun editProxy(a: Account, input: String): Account? {
+    val text = input.trim()
+    if (text.isEmpty()) return a
+    val p = (if (text == "-") ProxySpec("none") else parseProxy(text)) ?: return null
+    return a.copy(type = p.type, host = p.host, port = p.port, user = p.user, pass = p.pass)
+}
+
+/** Returns "Mati", "Hidup" or "Belum dicek". Alive needs positive evidence. */
+val STATUS_JS = """
+(()=>{const seen=s=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length);
+const login=/^(log ?in|sign ?in|sign ?up|masuk|daftar|(continue|lanjutkan) (with|dengan) (meta|facebook|instagram|email|google))$/i;
+if(/\/(login|signin|signup|auth)/i.test(location.pathname))return 'Mati';
+if(seen('input[type=password],input[autocomplete=one-time-code],input[inputmode=numeric]').length)return 'Mati';
+if(seen('button,a,[role=button]').some(e=>login.test((e.innerText||e.getAttribute('aria-label')||'').trim())))return 'Mati';
+if(seen('textarea,[contenteditable=true],[role=textbox]').length)return 'Hidup';
+if(seen('input[type=email],input[type=tel]').length)return 'Mati';
+return 'Belum dicek'})()
+"""

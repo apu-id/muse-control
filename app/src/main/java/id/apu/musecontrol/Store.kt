@@ -63,6 +63,6 @@ class Store(context: Context) {
     }
 
     fun save(list: List<Account>) {
-        prefs.edit().putString("data", sealText(JSONArray(list.map { it.json() }).toString())).apply()
+        prefs.edit().putString("data", sealText(JSONArray(list.map { it.json() }).toString())).commit()
     }
 }
