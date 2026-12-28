@@ -30,6 +30,12 @@ Setiap akun berjalan di slot/proses terpisah, jadi sesi login tidak tercampur.
 3. Hapus file `cookies.txt` di PC dan HP: isinya setara password.
 Hanya domain muse.ai, meta.com, dan facebook.com yang diterima.
 
+## Update dari app
+App mengecek GitHub Release terbaru saat dibuka; kalau ada versi baru, kartu
+update + changelog muncul. Ketuk **Unduh & install**, izinkan install dari
+Muse Control bila diminta, lalu konfirmasi installer Android. Cek manual:
+**Pengaturan > Cek update**. Rilis dibuat workflow saat tag `v*` di-push.
+
 ## Build dan install
 Push ke GitHub, buka tab Actions, unduh artifact `muse-control-apk`, install APK-nya.
 Tanda tangan memakai debug keystore dari cache Actions; kalau kunci berganti,
