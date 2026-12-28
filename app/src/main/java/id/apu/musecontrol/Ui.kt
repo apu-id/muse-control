@@ -5,8 +5,10 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.widget.ImageView
 import android.widget.VideoView
 import java.io.File
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -52,9 +54,9 @@ object Space { val xs=4.dp; val sm=8.dp; val md=12.dp; val lg=16.dp; val xl=24.d
 val CardRadius = 18.dp
 val ButtonRadius = 12.dp
 
-@Composable fun QuotaBar(fraction: Float?, error: Boolean = false) {
+@Composable fun QuotaBar(fraction: Float?, error: Boolean = false, height: androidx.compose.ui.unit.Dp = 8.dp) {
     // Statis: tidak animasi dari nol tiap kartu dibuka; null = track netral.
-    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
+    Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(50))
         .background(MaterialTheme.colorScheme.surfaceVariant)) {
         if (fraction != null) Box(Modifier.fillMaxWidth(fraction.coerceIn(0f,1f)).fillMaxHeight()
             .clip(RoundedCornerShape(50))
@@ -86,6 +88,41 @@ fun statusColor(status: String?) = when (status) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Section Pengaturan collapse/expand: tap header 48dp, chevron ▸/▾.
+ *  Cuma pengelompokan UI, isi/logika di dalam tidak berubah. */
+@Composable fun CollapsibleSection(title: String, subtitle: String? = null,
+        open: Boolean, onToggle: () -> Unit,
+        content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xs),
+            verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onToggle() }
+                .semantics { contentDescription =
+                    "$title, " + if (open) "terbuka, ketuk untuk menutup"
+                    else "tertutup, ketuk untuk membuka" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    if (subtitle != null) Text(subtitle,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(if (open) "▾" else "▸",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            AnimatedVisibility(open) {
+                Column(Modifier.fillMaxWidth().padding(bottom = Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm)) { content() }
+            }
+        }
     }
 }
 

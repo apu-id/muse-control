@@ -31,7 +31,8 @@ object Transfer {
             val e = JSONObject()
             QuotaCache.load(c, a.id)?.let { q ->
                 e.put("quota", JSONObject().put("percentUsed", q.percentUsed)
-                    .put("reset", q.reset).put("tier", q.tier).put("checkedAt", q.checkedAt))
+                    .put("reset", q.reset).put("tier", q.tier).put("checkedAt", q.checkedAt)
+                    .put("additional", q.additional))
             }
             val reason = QuotaCache.reason(c, a.id)
             if (reason != "belum-buka-usage") e.put("quotaReason", reason)
@@ -82,7 +83,7 @@ object Transfer {
                 QuotaCache.save(c, a.id, QuotaInfo(
                     q.optInt("percentUsed", -1).coerceIn(0, 100),
                     q.optString("reset").take(48), q.optString("tier").take(24),
-                    q.optLong("checkedAt"))); quota++
+                    q.optLong("checkedAt"), q.optString("additional").take(64))); quota++
             } ?: e.optString("quotaReason").takeIf { it.isNotEmpty() }?.let {
                 QuotaCache.saveReason(c, a.id, it)
             }

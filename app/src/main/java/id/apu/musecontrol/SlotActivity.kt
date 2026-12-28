@@ -1,6 +1,7 @@
 package id.apu.musecontrol
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -80,6 +81,13 @@ open class SlotActivity : Activity() {
             }
             handler.postDelayed(this, Random.nextLong(4000, 9000))
         }
+    }
+
+    /** Judul task Recents selalu keadaan sekarang, tidak nempel
+     *  "Cek video jalan" sesudah selesai. */
+    private fun setTaskTitle(text: String) {
+        runCatching { setTaskDescription(
+            ActivityManager.TaskDescription(text)) }
     }
 
     private fun onMuse(url: String?): Boolean {
@@ -191,6 +199,10 @@ open class SlotActivity : Activity() {
                         if (q != null) {
                             QuotaCache.save(applicationContext, accountId,
                                 q.copy(checkedAt = System.currentTimeMillis()))
+                            // Kuota terbaca = sesi login terverifikasi:
+                            // status kartu ikut Hidup + jam, bukan
+                            // "Belum dicek" padahal baru dicek.
+                            report("Hidup")
                             AppLog.add(applicationContext, "INFO", "quota", accountId,
                                 "quota terbaca ${q.percentUsed}% terpakai, exit ${lastExit ?: "belum dicek"}, proxy ${account.type}")
                         } else {
@@ -339,7 +351,10 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(unlockDeadlineCheck)
         UnlockStateStore.clear(applicationContext, accountId)
         Events.add(applicationContext, accountId, "unlock", code)
-        if (!isDestroyed) status.text = "${accountLabel} | " + unlockLabel(code)
+        if (!isDestroyed) {
+            status.text = "${accountLabel} | " + unlockLabel(code)
+            setTaskTitle("$accountLabel · " + unlockLabel(code))
+        }
         UnlockQueue.pop(applicationContext, accountId)
         handler.postDelayed({ if (!isDestroyed) home() }, 2500)
     }
@@ -423,7 +438,7 @@ open class SlotActivity : Activity() {
             lastExit == null -> { if (unlockPhase == 0) unlockPhase = 1; unlockFinish("proxy-gagal") }
             !officialExit(lastExit) -> { if (unlockPhase == 0) unlockPhase = 1; unlockFinish("exit-bukan-resmi") }
             unlockPhase != 0 -> {
-                status.text = "${accountLabel} | Cek video jalan…"
+                status.text = "${accountLabel} | Cek video jalan…"; setTaskTitle("$accountLabel · Cek video jalan")
                 unlockSave(); scheduleUnlockDeadline()
                 handler.removeCallbacks(unlockPoll); handler.postDelayed(unlockPoll, 2000)
             }
@@ -432,7 +447,7 @@ open class SlotActivity : Activity() {
                 unlockDeadline = System.currentTimeMillis() + 90_000
                 Events.add(this, accountId, "unlock", "jalan")
                 unlockLog("cek video mulai, exit resmi")
-                status.text = "${accountLabel} | Cek video jalan…"
+                status.text = "${accountLabel} | Cek video jalan…"; setTaskTitle("$accountLabel · Cek video jalan")
                 unlockSave(); scheduleUnlockDeadline()
                 handler.postDelayed(unlockPoll, 4000)
             }
@@ -449,6 +464,7 @@ open class SlotActivity : Activity() {
         usageMode = intent.getBooleanExtra("usage", false)
         accountId = a.id
         accountLabel = a.label
+        setTaskTitle(a.label)
         account = a
         // Must run before any WebView or CookieManager use in this process.
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
@@ -721,7 +737,10 @@ open class SlotActivity : Activity() {
         Events.add(this, id, "cookie", result)
     }
 
-    private fun home() = startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    private fun home() {
+        setTaskTitle(accountLabel)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else home() }

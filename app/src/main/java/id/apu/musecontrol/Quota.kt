@@ -18,15 +18,24 @@ data class QuotaInfo(
     val reset: String = "",
     val tier: String = "",
     val checkedAt: Long = 0L,
+    val additional: String = "",
 ) {
     val percentLeft: Int get() = (100 - percentUsed).coerceIn(0, 100)
+    /** Satu baris ringkas buat kartu padat; label() penuh tetap ada
+     *  di semantics/detail, tidak ada info yang dibuang diam-diam. */
+    fun shortLabel(): String = listOfNotNull(
+        "Kuota sisa $percentLeft%",
+        reset.takeIf { it.isNotEmpty() }?.let { "reset ${normalizeQuotaReset(it)}" },
+        additional.takeIf { it.isNotEmpty() }?.let { "+token" },
+    ).joinToString(" · ")
     fun label(): String {
         val time = if (checkedAt > 0)
             SimpleDateFormat("MM-dd HH:mm", Locale.US).format(Date(checkedAt)) else ""
         return listOfNotNull(
-            "Kuota $percentUsed% terpakai · sisa $percentLeft%",
-            reset.takeIf { it.isNotEmpty() }?.let { "reset $it" },
-            tier.takeIf { it.isNotEmpty() },
+            "Kuota terpakai $percentUsed% · sisa $percentLeft%",
+            reset.takeIf { it.isNotEmpty() }?.let { "reset ${normalizeQuotaReset(it)}" },
+            additional.takeIf { it.isNotEmpty() },
+            tier.takeIf { it.isNotEmpty() }?.let { "paket ${normalizeQuotaTier(it)}" },
             time.takeIf { it.isNotEmpty() }?.let { "dicek $it" },
         ).joinToString(" · ")
     }
@@ -41,14 +50,16 @@ object QuotaCache {
         runCatching {
             file(c, id).writeText(listOf(
                 q.percentUsed.toString(), q.reset.replace("\n", " "),
-                q.tier.replace("\n", " "), q.checkedAt.toString()).joinToString("\n"))
+                q.tier.replace("\n", " "), q.checkedAt.toString(),
+                q.additional.replace("\n", " ")).joinToString("\n"))
             statusFile(c, id).delete()
         }
     }
     fun load(c: Context, id: String): QuotaInfo? = runCatching {
         val v = file(c, id).readLines()
         QuotaInfo(v[0].toInt().coerceIn(0, 100), v.getOrElse(1) { "" },
-            v.getOrElse(2) { "" }, v.getOrElse(3) { "0" }.toLong())
+            v.getOrElse(2) { "" }, v.getOrElse(3) { "0" }.toLong(),
+            v.getOrElse(4) { "" })
     }.getOrNull()
     fun saveReason(c: Context, id: String, reason: String) {
         runCatching { statusFile(c, id).writeText(
@@ -79,15 +90,26 @@ fun parseQuotaText(raw: String): QuotaInfo? {
             .find(lower)?.groupValues?.get(1))
     // sisa/remaining dicek duluan: pola label-dulu bisa salah ambil persen sisa
     val percentUsed = left?.let { 100 - it } ?: used ?: return null
-    val reset = Regex(
-        "(?:resets?(?:\\s+at|\\s+on)?|reset\\s+(?:pada|di|tanggal)?|berakhir(?:\\s+pada)?|renews?(?:\\s+on)?)\\s*[:\\-]?\\s*([^|•·]{3,48})",
-        RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.trim()
-        ?.trimEnd('.', ',', ';')?.take(48) ?: ""
+    val resetRaw = Regex(
+        "(?:resets?(?:\\s+at|\\s+on)?|reset\\s+(?:pada|di|tanggal)?|berakhir(?:\\s+pada)?|renews?(?:\\s+on)?)\\s*[:\\-]?\\s*([^|•·]{3,64})",
+        RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.trim() ?: ""
+    // Potong ekor Inggris sesudah tanggal (Additional tokens/Plan/dll),
+    // jangan sampai nyeret ke label kuota.
+    val reset = resetRaw.split(Regex(
+        "\\b(Additional tokens|Token tambahan|Plan|Tier|Paket|Subscription|Langganan)\\b",
+        RegexOption.IGNORE_CASE))[0].trim().trimEnd('.', ',', ';').take(48)
+    val additional = when {
+        Regex("additional tokens|token tambahan", RegexOption.IGNORE_CASE).containsMatchIn(text) ->
+            if (Regex("never expires|tidak (pernah )?kedaluwarsa|tanpa kedaluwarsa",
+                    RegexOption.IGNORE_CASE).containsMatchIn(text))
+                "token tambahan tidak kedaluwarsa" else "ada token tambahan"
+        else -> ""
+    }
     val tier = Regex(
         "(?:plan|tier|paket|langganan|subscription)\\s*[:\\-]?\\s*(Free|Pro|Plus|Team|Enterprise|Gratis)",
         RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
         ?.replaceFirstChar { it.uppercase() } ?: ""
-    return QuotaInfo(percentUsed, reset, tier)
+    return QuotaInfo(percentUsed, reset, tier, additional = additional)
 }
 
 /** Teks sekitar label usage saja (maks 800 char), bukan isi chat. */
@@ -132,6 +154,35 @@ if(settings){settings.click();return 'klik-settings';}
 return 'settings-tidak-ketemu';
 }catch(e){return 'js-error'}})()
 """.trimIndent()
+
+
+/** Reset kuota bahasa Indonesia penuh: "Jan 4" -> "4 Jan", "May 5, 2026"
+ *  -> "5 Mei 2026", kata Inggris at/on dibuang. Murni buat test. */
+fun normalizeQuotaReset(raw: String): String {
+    var t = raw.replace(",", " ").replace(Regex("\\s+"), " ").trim()
+        .replace(Regex("^(at|on|pada|di|tanggal)\\s+", RegexOption.IGNORE_CASE), "")
+    val months = mapOf("january" to "Jan", "jan" to "Jan", "february" to "Feb",
+        "feb" to "Feb", "march" to "Mar", "mar" to "Mar", "april" to "Apr",
+        "apr" to "Apr", "may" to "Mei", "mei" to "Mei", "june" to "Jun",
+        "jun" to "Jun", "july" to "Jul", "jul" to "Jul", "august" to "Agu",
+        "aug" to "Agu", "september" to "Sep", "sep" to "Sep", "october" to "Okt",
+        "oct" to "Okt", "november" to "Nov", "nov" to "Nov", "december" to "Des",
+        "dec" to "Des")
+    // "Jan 4 2026" / "4 Jan 2026" -> "4 Jan 2026"
+    Regex("^([A-Za-z]+)\\.?\\s+(\\d{1,2})(\\s+\\d{4})?(.*)$").matchEntire(t)?.let { m ->
+        months[m.groupValues[1].lowercase()]?.let { mon ->
+            t = m.groupValues[2] + " " + mon + m.groupValues[3] + m.groupValues[4]
+        }
+    }
+    for ((en, id) in months) t = t.replace(
+        Regex("\\b$en\\b\\.?", RegexOption.IGNORE_CASE), id)
+    return t.replace(Regex("\\s+"), " ").trim()
+}
+
+fun normalizeQuotaTier(raw: String): String = when (raw.trim().lowercase()) {
+    "free", "gratis" -> "Gratis"
+    else -> raw.trim().replaceFirstChar { it.uppercase() }
+}
 
 /** Alasan quota belum terbaca dalam bahasa manusia; kode internal
  *  (belum-buka-usage dll) tidak pernah tampil ke user. Murni buat test. */
