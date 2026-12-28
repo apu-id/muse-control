@@ -1,4 +1,5 @@
 # Changelog
+- 0.6.6-beta: avatar dynamic per akun dari halaman Muse yang login (simpan lokal, fallback inisial+aksen warna beda per akun, bukan M semua), kartu aksen strip/border per akun + badge Sedang dipakai, pill status berikon, settings bergrup. Logic WSS/updater tidak berubah.
 - 0.6.5-beta: polish desain — tema gelap modern, header gradien + ringkasan hidup, kartu akun avatar/status pill/exit pill + animasi masuk bertahap, banner update menonjol, panel log kartu per baris monospace + filter chip, settings/add berjudul, layar kunci dan bar slot dirapikan. Logic WSS/updater tidak berubah.
 - 0.6.4-beta: update langsung dari app (cek GitHub Release, changelog, unduh APK + verifikasi SHA-256, prompt install, izin install unknown), workflow release saat tag v*; fix WSS 404 paste — parse tahan prompt/kutip/wrap/tanda baca, tombol Tempel clipboard, helper+log host/path/tokenLen aman (token tidak tampil), backup disimpan kanonis.
 - 0.6.3-beta: field proxy multiline biar paste URL panjang tidak kepotong, log proxy tampil host/path/panjang token (tanpa token).
