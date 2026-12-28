@@ -412,7 +412,7 @@ class MainActivity : ComponentActivity() {
                                 fontWeight = FontWeight.Bold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                             Button({ downloadUpdate() }, enabled = !updateBusy,
-                                Modifier.heightIn(min = 48.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp)) {
                                 Text("Unduh", maxLines = 1, softWrap = false) }
                             TextButton({ release = null },
