@@ -87,6 +87,16 @@ class RulesTest {
         assertTrue(deny.containsMatchIn("Hapus file"))
     }
 
+    @Test fun unlockExitResmi() {
+        assertTrue(officialExit("JP / Tokyo"))
+        assertTrue(officialExit("US / New York"))
+        assertFalse(officialExit("ID / Jakarta"))
+        assertFalse(officialExit("proxy gagal"))
+        assertFalse(officialExit(null))
+        assertEquals("Video bisa", unlockLabel("bisa"))
+        assertEquals(3, UnlockQueue.MAX)
+    }
+
     @Test fun proxyPasteWrap() {
         val p = parseProxy("wss://jp.example/ws?k=abc\n def")!!
         assertEquals("abcdef", p.pass)
