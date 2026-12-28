@@ -217,6 +217,68 @@ class RulesTest {
             SettingsSections.openForError("asing"))
     }
 
+    @Test fun kartuRingkasDanAvatarIdleWaking() {
+        // Screenshot 0.7.0.0.5: persen kuota + jam kepotong ellipsis.
+        assertEquals("JP Nishio · Kuota 81%",
+            cardExitQuotaLine("JP / Nishio", "Hidup", "Kuota 81%"))
+        assertEquals("JP Nishio · Kuota —",
+            cardExitQuotaLine("JP / Nishio", "Hidup", "Kuota —"))
+        // Offline: exit stale dilabeli terakhir, bukan kayak aktif.
+        assertEquals("Terakhir JP Nishio · Kuota —",
+            cardExitQuotaLine("JP / Nishio", "Mati", "Kuota —"))
+        assertEquals("Tanpa proxy · Kuota —",
+            cardExitQuotaLine(null, "Mati", "Kuota —", noProxy = true))
+        assertEquals("Video bisa", unlockCardLabel("bisa"))
+        assertEquals(null, unlockCardLabel("perlu-login"))
+        // State resmi avatar Muse (7 persis), bukan thinking/talking.
+        assertEquals(listOf("idle", "connecting", "waking", "working",
+            "waiting_for_subagents", "making_something", "milestone_level_up"),
+            AVATAR_STATES)
+        assertEquals("idle", avatarStateOf("avatar-idle.mp4"))
+        assertEquals("connecting", avatarStateOf("muse-connecting"))
+        assertEquals("waking", avatarStateOf("muse waking-up video"))
+        assertEquals("working", avatarStateOf("avatar_working.mp4"))
+        assertEquals("waiting_for_subagents",
+            avatarStateOf("waiting-for-subagents"))
+        assertEquals("making_something", avatarStateOf("making something"))
+        assertEquals("milestone_level_up", avatarStateOf("milestone-level-up"))
+        assertEquals(null, avatarStateOf("avatar-talk-thinking-listening"))
+        assertEquals("biasa", avatarCandidateKind("profile-photo"))
+        // Label kartu: idle tanpa label, 6 state lain ringkas.
+        assertEquals(null, avatarStateLabel("idle"))
+        assertEquals("waking", avatarStateLabel("waking"))
+        assertEquals("working", avatarStateLabel("working"))
+        assertEquals("making", avatarStateLabel("making_something"))
+        assertEquals("waiting", avatarStateLabel("waiting_for_subagents"))
+        assertEquals("connecting", avatarStateLabel("connecting"))
+        assertEquals("milestone", avatarStateLabel("milestone_level_up"))
+        assertEquals(true, avatarStateTransient("waking"))
+        assertEquals(true, avatarStateTransient("connecting"))
+        assertEquals(true, avatarStateTransient("milestone_level_up"))
+        assertEquals(false, avatarStateTransient("working"))
+        // Keputusan ganti: waking ikut sinkron seperti state lain, sama
+        // diam, cache ganti penunjuk, beda hash capture, refresh paksa.
+        assertEquals("simpan", avatarStateDecision("working", "waking", false, false, false))
+        assertEquals("ganti-cache",
+            avatarStateDecision("idle", "waking", true, true, false))
+        assertEquals("sama",
+            avatarStateDecision("waking", "waking", true, true, false))
+        assertEquals("lewati", avatarStateDecision("idle", null, false, false, false))
+        assertEquals("sama", avatarStateDecision("working", "working", true, true, false))
+        assertEquals("ganti-cache",
+            avatarStateDecision("idle", "working", true, true, false))
+        assertEquals("simpan",
+            avatarStateDecision("idle", "making_something", false, false, false))
+        assertEquals("simpan",
+            avatarStateDecision("working", "working", true, false, false))
+        assertEquals("simpan",
+            avatarStateDecision("working", "working", true, true, true))
+        // Probe berkala terbatas: 15 dtk, maks 40x.
+        assertEquals(true, avatarProbeAllowed(0, 0L, 20_000L))
+        assertEquals(false, avatarProbeAllowed(1, 10_000L, 20_000L))
+        assertEquals(false, avatarProbeAllowed(40, 0L, 999_999L))
+    }
+
     @Test fun layoutAntiScroll() {
         // Chrome idle 118dp, banner masalah 164dp.
         assertEquals(118, AntiScrollLayout.chromeDp(false))
@@ -235,7 +297,7 @@ class RulesTest {
         // Kuota satu baris ringkas kartu padat.
         val q = parseQuotaText(
             "Usage 19% used Resets Jan 4 Additional tokens Never expires")!!
-        assertEquals("Kuota sisa 81% · reset 4 Jan · +token", q.shortLabel())
+        assertEquals("Kuota 81%", q.shortLabel())
     }
 
     @Test fun kuotaIndonesiaDanHeaderRingkas() {
