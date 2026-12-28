@@ -46,6 +46,29 @@ class RulesTest {
         assertNull(editProxy(a, "salah"))
     }
 
+    @Test fun failover() {
+        val switches = mutableListOf<Int>()
+        fun dead() = Failover(2) { switches.add(it) }
+        // Healthy proxy, broken target: no switch.
+        assertThrows(Exception::class.java) { dead().run<Int>({ true }) { error("target") } }
+        assertTrue(switches.isEmpty())
+        // Dead primary: switch once, then stay on the backup.
+        val f = dead()
+        repeat(2) { assertEquals(1, f.run({ false }) { n -> if (n == 0) error("dead") else n }) }
+        assertEquals(listOf(1), switches)
+        // Both dead: fail closed.
+        assertThrows(Exception::class.java) { dead().run<Int>({ false }) { error("dead") } }
+    }
+
+    @Test fun backupEditing() {
+        val a = Account("id", "x", "socks5", "h", 1)
+        val b = editBackup(a, "http://u:p@other:8080")!!
+        assertEquals(a.host, b.host)
+        assertEquals("", editBackup(b, "-")!!.backup)
+        assertEquals("", editProxy(b, "-")!!.backup)
+        assertNull(editBackup(Account("id", "x"), "http://other:8080"))
+    }
+
     @Test fun denyWords() {
         val deny = Regex(DENY, RegexOption.IGNORE_CASE)
         assertTrue(deny.containsMatchIn("Run shell command"))
