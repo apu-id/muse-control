@@ -24,3 +24,5 @@ Prinsip: Material You dinamis terang/gelap, status teks tanpa dot hijau,
 
 Status: menunggu verdict sebelum UI diganti. UI sekarang tidak diubah
 oleh dokumen ini.
+
+Final DeepSeek 29 Des 14:02: ReadySlider 0-24 + peringatan RAM/baterai di 10/16 akun, import lengkap, peta integrasi MainActivity, persistensi Nyaman/Padat. Catatan pasang: callback auto-approve di contoh DeepSeek tidak cocok tipe, DataStore belum jadi dependensi app — integrasi bertahap, jangan tempel mentah.
