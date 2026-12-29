@@ -2111,7 +2111,7 @@ class RulesTest {
 
     @Test fun desainDeepSeekBatch() {
         assertEquals("3 siap · 21 latar", readyHeaderLabel(3, 24))
-        assertEquals("0 siap · 1 latar", readyHeaderLabel(9, 1))
+        assertEquals("1 siap · 0 latar", readyHeaderLabel(9, 1))
         assertEquals(null, readySliderWarning(9))
         assertTrue(readySliderWarning(10)!!.contains("boros"))
         assertTrue(readySliderWarning(16)!!.contains("sangat boros"))
