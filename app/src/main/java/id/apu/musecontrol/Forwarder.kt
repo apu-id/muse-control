@@ -63,7 +63,8 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         try {
             raw.soTimeout = timeoutMs
             require(!blocked && !backgroundPaused) { "background: dial ditahan sampai resume" }
-            val tls = javax.net.ssl.SSLSocketFactory.getDefault()
+            val tls = (javax.net.ssl.SSLSocketFactory.getDefault()
+                as javax.net.ssl.SSLSocketFactory)
                 .createSocket(raw, host, port, true) as javax.net.ssl.SSLSocket
             tls.soTimeout = timeoutMs
             tls.sslParameters = tls.sslParameters.apply {
