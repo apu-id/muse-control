@@ -41,6 +41,9 @@ menyertakan file `.sha256` untuk verifikasi.
   (makin banyak makin makan RAM/baterai).
 - **Upload, download, mikrofon & kamera** untuk panggilan di dalam akun,
   terikat akun yang membuka.
+- **Beri tahu saat selesai** — akun yang bekerja di latar memberi notifikasi
+  lokal saat selesai; ketuk notifikasinya membuka akun itu. Bukan push:
+  hanya jalan selama app/proses akunnya masih hidup.
 - **Jalur internet per akun (opsional)** — proxy/WSS sendiri per akun;
   kalau jalurnya gagal, koneksi ditahan dan **tidak dialihkan ke internet
   biasa**.
@@ -57,7 +60,7 @@ percaya. Ekspor terenkripsi passphrase; ekspor tidak memuat cookie/sesi
 login. Jangan pernah membagikan password, cookie, atau token ke siapa pun,
 termasuk di issue repo ini.
 
-## Keterbatasan jujur (v0.7.0.0.9-beta)
+## Keterbatasan jujur (v0.7.0.0.10-beta)
 
 - Halaman Muse, login, checkpoint, dan captcha di dalam WebView di luar
   kendali app; login bisa kena checkpoint seperti browser biasa.

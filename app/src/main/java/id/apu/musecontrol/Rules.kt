@@ -162,7 +162,7 @@ return 'Belum dicek'})()
  *  Hidup/Mati/Captcha (event/filter lama tidak berubah). */
 fun statusLabel(status: String?): String = when (status) {
     "Hidup" -> "Online"
-    "Mati" -> "Offline"
+    "Mati" -> "Keluar"
     "Captcha" -> "Captcha"
     else -> "Belum dicek"
 }
@@ -180,15 +180,21 @@ fun avatarRetryDelayMs(consecutiveSameFail: Int): Long = when {
 /** Baris exit+kuota kartu ringkas, persen wajib muat. Exit stale akun
  *  Offline dilabeli Terakhir, bukan tampil kayak aktif. Murni buat test. */
 fun cardExitQuotaLine(exit: String?, status: String?, quotaShort: String,
-                      noProxy: Boolean = false): String {
+                      noProxy: Boolean = false,
+                      verifiedAt: String? = null): String {
     val exitShort = when {
-        noProxy -> "Tanpa proxy"
-        exit.isNullOrBlank() || exit == "belum dicek" -> "Exit —"
-        else -> exit.replace(" / ", " ").trim()
+        noProxy -> "Jalur internet: langsung"
+        exit.isNullOrBlank() || exit == "belum dicek" ->
+            "Jalur internet belum dicek"
+        else -> "Jalur internet: " + exit.replace(" / ", " ").trim()
     }
     val prefix = if (status == "Mati" && !noProxy &&
         !exit.isNullOrBlank() && exit != "belum dicek") "Terakhir " else ""
-    return "$prefix$exitShort · $quotaShort"
+    val verified = if (!noProxy && !verifiedAt.isNullOrBlank() &&
+        !exit.isNullOrBlank() && exit != "belum dicek" &&
+        exit !in listOf("proxy gagal", "diblokir"))
+        " · terverifikasi $verifiedAt" else ""
+    return "$prefix$exitShort$verified · $quotaShort"
 }
 /** Hasil cek video versi kartu: pendek, detail penuh di semantics. */
 fun unlockCardLabel(code: String): String? = when (code) {
@@ -330,7 +336,7 @@ fun slotCacheNeedsConfirm(oldMax: Int, newMax: Int, aliveCount: Int): Boolean =
 fun slotCacheLabel(n: Int, accountCount: Int): String {
     val total = slotCacheSliderMax(accountCount)
     val v = n.coerceIn(SLOT_CACHE_MIN, total)
-    return "$v Hidup · ${total - v} Ditangguhkan" + when {
+    return "$v siap tanpa muat ulang · ${total - v} dimuat lagi saat dibuka" + when {
         v == 1 -> " · paling ringan"
         v == total -> " · semua"
         else -> ""
@@ -393,7 +399,7 @@ fun probeDelayMs(pageReadyAt: Long, now: Long, force: Boolean): Long =
  *  lewat proxy akun, jangan bocorkan/bypass). */
 fun webViewPerfProfile(proxy: Boolean): List<String> = listOf(
     "hardware-acceleration", "cache-load-default", "dom-storage",
-    "database", "renderer-important-waived-hidden",
+    "database", "renderer-important-not-waived",
     "offscreen-preraster", "media-gesture-free-muted-avatar",
     "mixed-content-never", "zoom-controls-hidden", "text-zoom-100",
     if (proxy) "webrtc-off" else "safe-browsing")
@@ -461,7 +467,7 @@ fun totalCacheLabel(alive: Int, totalPssMb: Long,
         " (" + pssCalibrationLabel(measured, totalPssMb) + ")"
 /** Routing terikat akun+exit sendiri: fail satu tidak jatuhkan lain. */
 fun routingKey(accountId: String, proxyType: String, host: String, port: Int): String =
-    "$accountId|$proxyType|$host|$port"
+    lengthPrefixed(listOf(accountId, proxyType, host, port.toString()))
 fun routingFailIsolated(failedKey: String, otherKey: String): Boolean =
     failedKey != otherKey
 /** Reset kuota ikut zona waktu perangkat. */
@@ -498,19 +504,18 @@ fun nextSuspendVictim(order: List<String>, opened: String?,
     else order.firstOrNull { it != opened && it !in protected }
 const val UNDO_WINDOW_MS = 10_000L
 fun undoHonestLabel(prev: Int): String =
-    "Urungkan cap ke $prev Hidup saja; akun Ditangguhkan tidak hidup " +
-        "lagi otomatis, buka lagi buat memuat halamannya."
+    "Urungkan ke $prev akun siap saja; akun yang sudah dimuat " +
+        "ulang tidak siap lagi otomatis, buka lagi buat memuatnya."
 fun cacheExplainOneLine(): String =
-    "Hidup = halaman siap tanpa muat ulang; Ditangguhkan = sesi tetap, " +
-        "buka lagi memuat ulang. Nilai 1 = cuma akun aktif yang Hidup."
-fun sliderValueLabel(n: Int): String = "$n akun Hidup"
+    "Akun hidup tetap siap dibuka tanpa refresh."
+fun sliderValueLabel(n: Int): String = "$n akun siap tanpa muat ulang"
 fun cardDataStateLabel(exit: String?, status: String?,
                        quotaKnown: Boolean, error: Boolean): String = when {
     error -> "ada error, data terakhir tetap tampil"
     status == "Mati" -> "data terakhir, bukan aktif"
-    exit.isNullOrBlank() || exit == "belum dicek" -> "exit belum dicek"
+    exit.isNullOrBlank() || exit == "belum dicek" -> "jalur internet belum dicek"
     !quotaKnown -> "kuota belum terbaca"
-    else -> "exit sudah dicek"
+    else -> "jalur internet sudah dicek"
 }
 fun emptyFilterLabel(query: String, group: String, status: String?): String {
     val parts = listOfNotNull(
@@ -548,17 +553,16 @@ fun checkpointHelpText(accountLabel: String): String =
 fun pinAllowed(pinnedCount: Int, cap: Int, alreadyPinned: Boolean): Boolean =
     alreadyPinned || pinnedCount < cap.coerceAtLeast(SLOT_CACHE_MIN)
 fun pinCapLabel(pinnedCount: Int, cap: Int): String =
-    "Sematan $pinnedCount/$cap Hidup" + when {
-        pinnedCount > cap -> " · melebihi cap: sematan paling lama " +
-            "Ditangguhkan, cap tidak dilanggar diam-diam"
-        pinnedCount == cap -> " · penuh: lepas sematan lain atau naikkan cap"
-        else -> " · sematan anti Ditangguhkan di dalam cap"
+    "Sematan $pinnedCount/$cap akun siap" + when {
+        pinnedCount > cap -> " · melebihi batas: sematan paling lama " +
+            "dimuat lagi saat dibuka, batas tidak dilanggar diam-diam"
+        pinnedCount == cap -> " · penuh: lepas sematan lain atau naikkan batas"
+        else -> " · sematan tetap siap di dalam batas"
     }
 fun cacheStateLabel(alive: Boolean): String =
-    if (alive) "Hidup" else "Ditangguhkan"
+    if (alive) "Siap" else "Muat ulang halaman"
 fun cacheSummaryLabel(alive: Int, total: Int, pinnedCount: Int, cap: Int): String =
-    "Cache $alive Hidup · ${(total - alive).coerceAtLeast(0)} Ditangguhkan · " +
-        pinCapLabel(pinnedCount, cap)
+    "${alive.coerceIn(0, total.coerceAtLeast(0))} dari $total akun siap tanpa muat ulang"
 /** Disk cache hanya folder cache murni. Storage sesi/login tidak
  *  pernah disentuh: Cookies, Local/Session Storage, IndexedDB,
  *  Databases, Service Worker, SharedStorage, blob_storage ditolak
@@ -721,6 +725,7 @@ const val AVATAR_TTL_MS = 7L * 86_400_000L
 fun cacheTtlMs(kind: String): Long = when (kind) {
     "quota" -> QUOTA_TTL_MS
     "avatar" -> AVATAR_TTL_MS
+    "exit" -> EXIT_CACHE_TTL_MS
     else -> 30L * 60_000L
 }
 fun cacheExpired(kind: String, checkedAt: Long, now: Long): Boolean =
@@ -774,9 +779,16 @@ fun tapCancelsQueued(waitedMs: Long): Boolean =
  *  budget total 8MB, evict LRU di atas itu. */
 const val AVATAR_DECODE_BUDGET_BYTES = 8 * 1024 * 1024
 fun bitmapBytes(width: Int, height: Int): Int =
-    (width.coerceAtLeast(0) * height.coerceAtLeast(0) * 4)
+    (width.coerceAtLeast(0).toLong() * height.coerceAtLeast(0) * 4L)
+        .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 fun avatarCacheFits(currentBytes: Int, addBytes: Int): Boolean =
-    currentBytes + addBytes <= AVATAR_DECODE_BUDGET_BYTES
+    currentBytes.coerceAtLeast(0).toLong() +
+        addBytes.coerceAtLeast(0) <= AVATAR_DECODE_BUDGET_BYTES
+/** Cap entri RAM avatar terpisah dari cap byte + disk: bitmap
+ *  kecil-kecil tidak menumpuk entri/key tanpa batas. */
+const val AVATAR_DECODE_MAX_ENTRIES = 64
+fun avatarCacheEntryAllowed(currentEntries: Int): Boolean =
+    currentEntries in 0 until AVATAR_DECODE_MAX_ENTRIES
 /** Ganti tema/font/density: activity tangani config sendiri,
  *  WebView tidak reload (manifest configChanges). */
 val NO_RELOAD_CONFIG_CHANGES = listOf("uiMode", "fontScale",
@@ -821,8 +833,20 @@ fun responseGenerationAccepted(current: Long, response: Long): Boolean =
  *  + batas refresh serentak, jangan stampede semua akun. */
 fun ttlJitterMs(kind: String, accountKey: String): Long {
     val ttl = cacheTtlMs(kind)
-    val h = accountKey.fold(0L) { acc, c -> acc * 31 + c.code }
-    return (kotlin.math.abs(h) % 101) * ttl / 1000L
+    // Jenis ikut di-hash (length-prefix): jitter exit/avatar/kuota
+    // akun yang sama tidak jatuh di titik relatif yang sama.
+    val h = lengthPrefixed(listOf(kind, accountKey))
+        .fold(0L) { acc, c -> acc * 31 + c.code }
+    return ((h and Long.MAX_VALUE) % 101) * ttl / 1000L
+}
+/** Refresh sesudah TTL: yang terlihat duluan, semua tersebar
+ *  deterministik per akun (tidak serentak/stampede). Terlihat
+ *  0..1% TTL, latar 10..20% TTL. Murni; pemanggil menjadwalkan. */
+fun refreshDelayMs(kind: String, accountKey: String,
+                   visible: Boolean): Long {
+    val ttl = cacheTtlMs(kind)
+    val jitter = ttlJitterMs(kind, accountKey)
+    return if (visible) jitter / 10L else ttl / 10L + jitter
 }
 fun cacheExpiredJittered(kind: String, accountKey: String,
                          checkedAt: Long, now: Long): Boolean =
@@ -846,7 +870,7 @@ fun identityKeyForLog(id: String, salt: String = ""): String {
     // ditebak kamus kalau id akun terprediksi. Salt kosong = format
     // lama, cuma buat cocokkan log lama.
     val digest = java.security.MessageDigest.getInstance("SHA-256")
-        .digest((if (salt.isBlank()) id else salt + "|" + id)
+        .digest((if (salt.isBlank()) id else lengthPrefixed(listOf(salt, id)))
             .toByteArray(Charsets.UTF_8))
     return "akun-" + digest.joinToString("") { "%02x".format(it) }
         .take(12)
@@ -1264,8 +1288,9 @@ fun exitGateVerifiedAgeLabel(ageMs: Long): String = when {
 }
 fun exitGateSkeletonLabel(accountLabel: String, state: String): String =
     if (state == "memverifikasi")
-        "Memeriksa jalur koneksi $accountLabel… halaman ditahan " +
-            "sampai exit terverifikasi, tidak dialihkan ke IP asli."
+        "Memeriksa jalur internet $accountLabel, maks " +
+            "${exitGateTimeoutMs() / 1000} detik. Halaman ditahan " +
+            "sampai jalur terverifikasi, tidak dialihkan ke IP asli."
     else exitGateBanner(accountLabel)
 /** Loop5 picker throttle: update tampilan tiap lompat >=5% atau
  *  selesai; pengumuman TalkBack hanya tonggak 0/50/100. */
@@ -1346,7 +1371,7 @@ fun pickerByteProgressLabel(doneBytes: Long, totalBytes: Long,
  *  (countdown hidup = timer+recompose, TalkBack diam per detik;
  *  hasil akhir mengubah simpul/status yang sama). */
 fun skeletonGateWaitLabel(accountLabel: String): String =
-    "Memeriksa exit $accountLabel, maks " +
+    "Memeriksa jalur internet $accountLabel, maks " +
     "${exitGateTimeoutMs() / 1000} detik. Belum ada data " +
     "dikirim, halaman ditahan agar tidak dialihkan ke IP asli."
 /** Loop7 sorot tahan fokus: minimal 1,5 detik, sesudah itu
@@ -1452,7 +1477,7 @@ fun flapFinalAnnounceLabel(accountLabel: String,
  *  duplikat tidak bikin antrean/pengumuman/label baru. */
 fun retryDedupeKey(accountId: String, cause: String,
                    generation: Int): String =
-    "$accountId|$cause#$generation"
+    lengthPrefixed(listOf(accountId, cause, generation.toString()))
 /** Loop9 label antre statis (tanpa timer/tick): kanal dedupe
  *  urut prioritas loop8, teks satu baris slot status sama. */
 fun retryQueueLabel(accountLabel: String,
@@ -2046,3 +2071,319 @@ fun downloadPauseEnabled(state: String): Boolean =
     downloadInAppAction(state) != "diam"
 fun downloadCancelEnabled(state: String): Boolean =
     state.isNotBlank() && state != "membatalkan"
+
+
+/** 0.7.0.0.10 cache agresif: slider user menang. Cap RAM/PSS/
+ *  cold-start/power-save tidak lagi menjepit eviksi; slider
+ *  hanya dijepit jumlah akun nyata + proses slot tersedia. */
+fun aggressiveCacheMax(stored: Int, accountCount: Int): Int =
+    aggressiveCacheMax(stored.toLong(), accountCount)
+fun aggressiveCacheMax(stored: Long, accountCount: Int): Int {
+    val cap = maxOf(SLOT_CACHE_MIN,
+        minOf(accountCount.coerceAtLeast(0), SLOT_PROCESS_MAX))
+    return stored.coerceIn(SLOT_CACHE_MIN.toLong(), cap.toLong()).toInt()
+}
+/** Level trim Android tidak monoton lintas kategori:
+ *  UI_HIDDEN=20/BACKGROUND=40/MODERATE=60 bukan memori rendah.
+ *  Hanya COMPLETE=80 yang menurunkan cache ke 1 akun. */
+fun trimEvictTarget(level: Int, aliveCount: Int): Int {
+    val n = aliveCount.coerceAtLeast(0)
+    return when (level) {
+        80 -> minOf(1, n)               // COMPLETE: sisa akun aktif
+        60 -> (n + 1) / 2               // MODERATE: separuh tertua pergi
+        else -> n                       // UI_HIDDEN/BACKGROUND/RUNNING_*
+    }
+}
+/** Slot mengusir diri hanya RUNNING_CRITICAL=15 di latar,
+ *  tidak saat cek video / watch notifikasi sibuk jalan. */
+fun slotTrimShouldFinish(level: Int, resumed: Boolean,
+                         unlockRunning: Boolean,
+                         busyWatch: Boolean): Boolean =
+    !resumed && level == 15 && !unlockRunning && !busyWatch
+/** Pulihkan assignment slot sesudah proses utama restart:
+ *  hanya slot yang prosesnya masih hidup + akunnya masih ada. */
+fun reconcileSlotAssignments(saved: Map<Int, String>,
+                             aliveSlots: Set<Int>,
+                             validAccountIds: Set<String>):
+        Map<Int, String> {
+    // Idempoten + satu akun satu slot: duplikat akun yang sama
+    // (file rusak/balapan) menang slot terendah, sisanya dibuang
+    // biar tidak bangkit lagi di reconcile berikutnya.
+    val seen = mutableSetOf<String>()
+    return saved.entries.sortedBy { it.key }.filter { (slot, id) ->
+        slot in aliveSlots && id in validAccountIds &&
+            slot in 0 until SLOT_PROCESS_MAX && seen.add(id)
+    }.associate { it.key to it.value }
+}
+/** Notifikasi selesai per akun: sibuk -> idle/milestone di
+ *  latar, sekali per siklus, anti-flap sibuk >= 8 detik. */
+fun avatarBusyState(state: String?): Boolean =
+    state in setOf("working", "making_something",
+        "waiting_for_subagents")
+fun avatarDoneState(state: String?): Boolean =
+    state == "idle" || state == "milestone_level_up"
+fun doneNotifyDecision(prev: String?, next: String?,
+                       resumed: Boolean, enabled: Boolean,
+                       permissionGranted: Boolean,
+                       busyObservedMs: Long,
+                       alreadyNotified: Boolean): Boolean =
+    enabled && permissionGranted && !resumed &&
+        !alreadyNotified && avatarBusyState(prev) &&
+        avatarDoneState(next) && busyObservedMs >= 8_000L
+fun doneNotifyId(accountId: String): Int =
+    700_000 + (accountId.hashCode() and 0x3FFFF)
+/** Tag notif unik per akun: ID int boleh tabrakan, pasangan
+ *  (tag,id) tidak. Tap intent juga bawa data URI per akun. */
+fun doneNotifyTag(accountId: String): String =
+    "selesai:" + lengthPrefixed(listOf(accountId))
+fun downloadNotifyTag(accountId: String, jobId: Int): String =
+    "unduh:" + lengthPrefixed(listOf(accountId, jobId.toString()))
+/** Kunci cooldown per akun+sebab, length-prefix (id/sebab berisi
+ *  pemisah tidak tabrakan). Pemanggil pakai buat nama file. */
+fun notifyCooldownKey(accountId: String, cause: String): String =
+    "cooldown:" + lengthPrefixed(listOf(accountId, cause))
+fun downloadActionValid(intentAccount: String?, jobAccount: String,
+                        intentJob: Int, jobId: Int,
+                        intentGen: Int, currentGen: Int): Boolean =
+    intentAccount == jobAccount && intentJob == jobId &&
+        intentGen == currentGen
+/** Cache verifikasi exit: 15 menit, proxy sama persis (hash),
+ *  belum pernah terverifikasi / hash beda = verifikasi penuh.
+ *  Load tetap lewat forwarder fail-closed. */
+const val EXIT_CACHE_TTL_MS = 15L * 60_000L
+fun exitCacheValid(verifiedAtMs: Long, nowMs: Long,
+                   savedProxyHash: String,
+                   currentProxyHash: String,
+                   verifiedElapsedMs: Long = -1L,
+                   nowElapsedMs: Long = -1L): Boolean =
+    verifiedAtMs > 0L && savedProxyHash.isNotBlank() &&
+        savedProxyHash == currentProxyHash &&
+        nowMs - verifiedAtMs in 0..EXIT_CACHE_TTL_MS &&
+        // Monotonik wajib: cap elapsed hilang/<=0 (format lama),
+        // jam dinding mundur/maju, reboot (elapsed reset) =
+        // hangus, verifikasi ulang. Tidak ada jalur wall saja.
+        verifiedElapsedMs > 0L && nowElapsedMs > 0L &&
+        nowElapsedMs - verifiedElapsedMs in 0..EXIT_CACHE_TTL_MS
+fun exitCacheAgeLabel(ageMs: Long): String = when {
+    ageMs < 60_000L -> "exit terverifikasi baru saja"
+    else -> "exit terverifikasi ${ageMs / 60_000L} mnt lalu" }
+
+/** Anti beruntun notif selesai: milestone->sibuk->idle cepat
+ *  tidak menembak dua kali dalam semenit. */
+fun notifyCooldownOk(lastNotifyElapsedMs: Long,
+                     nowElapsedMs: Long): Boolean =
+    lastNotifyElapsedMs <= 0L ||
+        nowElapsedMs - lastNotifyElapsedMs >= 60_000L
+/** Satu baris sebab gagal di home, bahasa pengguna. */
+fun homeFailLine(labels: List<String>, statuses: List<String?>,
+                 exits: List<String?>): String? {
+    val parts = labels.indices.mapNotNull { i ->
+        val sebab = when {
+            exits.getOrNull(i) in listOf("proxy gagal", "diblokir") ->
+                "jalur internet gagal"
+            statuses.getOrNull(i) == "Mati" -> "sesi berakhir"
+            statuses.getOrNull(i) == "Captcha" -> "kena captcha"
+            else -> null
+        }
+        sebab?.let { "${labels[i]} · $it" }
+    }
+    return parts.takeIf { it.isNotEmpty() }?.let {
+        "⚠ " + it.joinToString(", ") }
+}
+fun cacheChipLabel(alive: Int, total: Int): String =
+    if (total <= 0) "Belum ada akun"
+    else "Siap tanpa muat ulang: " +
+        "${alive.coerceIn(0, total)}/$total akun"
+fun quotaChipLabel(label: String?, percentLeft: Int?,
+                   ageLabel: String?): String =
+    if (label == null || percentLeft == null)
+        "Kuota semua akun: belum terbaca"
+    else "Kuota terendah $label $percentLeft%" +
+        (ageLabel?.let { " · $it" } ?: "")
+fun addAccountDirty(label: String, proxy: String): Boolean =
+    label.isNotBlank() || proxy.isNotBlank()
+
+/** Loop2: saran aman HP ini (bukan clamp, slider tetap menang). */
+fun recommendedCacheMax(accountCount: Int, totalMemGb: Double): Int =
+    if (accountCount <= 0) 0 else minOf(accountCount,
+        slotCacheRamCap(totalMemGb)).coerceAtLeast(SLOT_CACHE_MIN)
+/** Kode HTTP -> bahasa manusia buat UI (log boleh teknis). */
+fun humanHttpLabel(code: Int): String = when (code) {
+    401, 403 -> "Server menolak, mungkin sesi berakhir atau kena batas"
+    404 -> "Halaman tidak ditemukan"
+    408, 504 -> "Server terlalu lama menjawab, coba lagi"
+    429 -> "Terlalu sering meminta, tunggu sebentar"
+    in 500..599 -> "Server sedang bermasalah, coba lagi nanti"
+    else -> "Permintaan gagal ($code)"
+}
+/** Marker renderer v3: "v3" + length-prefix(slot, akun,
+ *  generasi, pid, elapsed, tokenProses). Token proses = waktu
+ *  mulai proses unik (starttime /proc), bukan PID saja: PID
+ *  dipakai ulang proses lain tokennya beda. Hidup hanya bila
+ *  slot+akun+generasi cocok, PID = proses slot sekarang,
+ *  elapsed tidak dari masa depan (reboot = elapsed reset,
+ *  marker lama elapsed-nya > sekarang), dan token bila ada
+ *  cocok dengan token proses yang jalan. Marker v2 lama
+ *  (tanpa token) tetap dibaca, tapi elapsed masa depan
+ *  ditolak juga. Format lain/korup = tidak hidup. */
+fun rendererMarkerPid(content: String?): Int? =
+    rendererMarkerFields(content)?.getOrNull(3)?.toIntOrNull()
+        ?.takeIf { it > 0 }
+/** Field marker v3 (length-prefix) / v2 (pemisah |), null korup. */
+fun rendererMarkerFields(content: String?): List<String>? {
+    val text = content?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    if (text.startsWith("v3")) {
+        val fields = parseLengthPrefixed(text.removePrefix("v3"))
+            ?: return null
+        return fields.takeIf { it.size == 6 }
+    }
+    val parts = text.split("|")
+    if (parts.size < 6 || parts[0] != "v2") return null
+    // v2: v2|slot|akun|generasi|pid|elapsed -> token kosong.
+    return listOf(parts[1], parts[2], parts[3], parts[4],
+        parts[5], "")
+}
+fun rendererMarkerAlive(content: String?, slot: Int, accountId: String,
+                        generation: Int, runningPid: Int?,
+                        expectedToken: String? = null,
+                        nowElapsedMs: Long = -1L): Boolean {
+    val f = rendererMarkerFields(content) ?: return false
+    val elapsed = f[4].toLongOrNull() ?: return false
+    return runningPid != null && runningPid > 0 &&
+        f[0].toIntOrNull() == slot && f[1] == accountId &&
+        f[2].toIntOrNull() == generation &&
+        f[3].toIntOrNull() == runningPid && elapsed > 0L &&
+        (nowElapsedMs <= 0L || elapsed <= nowElapsedMs) &&
+        // Token ada di marker + token proses diketahui: wajib
+        // sama. Token kosong (penulis lama) = cek PID+elapsed.
+        (f[5].isEmpty() || expectedToken.isNullOrEmpty() ||
+            f[5] == expectedToken)
+}
+fun rendererMarkerText(slot: Int, accountId: String,
+                       generation: Int, pid: Int, elapsedMs: Long,
+                       processToken: String = ""): String =
+    "v3" + lengthPrefixed(listOf(slot.toString(), accountId,
+        generation.toString(), pid.toString(), elapsedMs.toString(),
+        processToken))
+/** Token proses dari isi /proc/<pid>/stat: field starttime
+ *  (ke-22), unik per inkarnasi proses walau PID dipakai ulang.
+ *  comm di kurung bisa berisi spasi/kurung: parse sesudah
+ *  kurung tutup terakhir. Null = tidak terbaca/korup. */
+fun processTokenFromStat(statContent: String?): String? {
+    val rest = statContent?.substringAfterLast(')', "")
+        ?.trim().orEmpty()
+    if (rest.isEmpty()) return null
+    // Sesudah comm: field 3.. ; starttime field 22 = indeks 19.
+    val start = rest.split(Regex("\\s+")).getOrNull(19)
+        ?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    return start.toString()
+}
+/** Field hash length-prefix: "a|b"+"c" tidak tabrakan "a"+"b|c",
+ *  field kosong ("0:") beda dari field hilang (tidak ada). */
+fun lengthPrefixed(fields: List<String>): String =
+    fields.joinToString("") { "${it.length}:${it}" }
+/** Kebalikan lengthPrefixed, null bila korup/terpotong/sisa. */
+fun parseLengthPrefixed(text: String): List<String>? {
+    val out = mutableListOf<String>()
+    var i = 0
+    while (i < text.length) {
+        val colon = text.indexOf(':', i)
+        if (colon <= i) return null
+        val len = text.substring(i, colon).toIntOrNull()
+            ?.takeIf { it >= 0 } ?: return null
+        val start = colon + 1
+        if (start + len > text.length) return null
+        out += text.substring(start, start + len)
+        i = start + len
+    }
+    return out
+}
+/** Antre buka tertunda hanya jalan bila akun masih ada,
+ *  generasi assignment sama, belum kedaluwarsa. */
+fun pendingOpenStillValid(accountExists: Boolean,
+                          generationMatches: Boolean,
+                          expired: Boolean): Boolean =
+    accountExists && generationMatches && !expired
+/** Eviksi hormati protected mutlak (call/upload/draf/pin/cek
+ *  video): semua terlindungi = tidak ada korban, cap boleh
+ *  terlampaui sementara, label jujur di pemanggil. */
+fun slotEvictIdsProtected(order: List<String>, current: String,
+                          protected: Set<String>, max: Int): List<String> {
+    val keep = mutableSetOf(current)
+    keep += order.filter { it in protected }
+    for (id in order.asReversed()) {
+        if (keep.size >= max) break
+        keep += id
+    }
+    return order.filter { it !in keep }
+}
+/** Protected tidak terbatas jumlah, tapi umurnya dibatasi:
+ *  marker busy (call/upload) basi >6 jam = prosesnya sudah
+ *  mati di tengah, tidak melindungi selamanya. Draf composer
+ *  dilindungi 30 hari (eviksi tidak menghapus draf, cuma
+ *  menangguhkan slot). Pin pilihan user tidak kedaluwarsa
+ *  (tidak lewat sini). mtime masa depan/jam mundur = segar. */
+const val PROTECTED_BUSY_MAX_AGE_MS = 6L * 3_600_000L
+const val PROTECTED_DRAFT_MAX_AGE_MS = 30L * 86_400_000L
+fun protectedMarkerFresh(kind: String, modifiedMs: Long,
+                         nowMs: Long): Boolean {
+    if (modifiedMs <= 0L) return false
+    val maxAge = when (kind) {
+        "busy" -> PROTECTED_BUSY_MAX_AGE_MS
+        "draft" -> PROTECTED_DRAFT_MAX_AGE_MS
+        else -> return false
+    }
+    return nowMs - modifiedMs <= maxAge
+}
+/** Reconcile/persist assignment: isi sama persis = nol tulis
+ *  (tidak sentuh mtime/file). Beda/kosong = tulis sekali. */
+fun assignmentPersistNeeded(existingText: String?,
+                            newText: String): Boolean =
+    existingText != newText
+/** Hysteresis trim: eviksi trim beruntun maks sekali/60 dtk,
+ *  kecuali COMPLETE (80) yang selalu jalan. */
+fun trimEvictAllowed(level: Int, lastTrimElapsedMs: Long,
+                     nowElapsedMs: Long): Boolean =
+    level >= 80 || lastTrimElapsedMs <= 0L ||
+        nowElapsedMs - lastTrimElapsedMs >= 60_000L
+/** Rute exit terverifikasi harus sama: label negara rute utama
+ *  tidak dipakai saat yang sukses rute cadangan (atau sebaliknya). */
+fun exitCacheRouteOk(savedRoute: String, currentRoute: String): Boolean =
+    savedRoute.isNotBlank() && savedRoute == currentRoute
+/** Watcher berhenti sesudah probe gagal/tanpa perubahan beruntun,
+ *  bukan membabi buta sampai 60 menit. */
+fun busyWatchShouldStop(failStreak: Int, unchangedStreak: Int): Boolean =
+    failStreak >= 4 || unchangedStreak >= 40
+/** Siklus sibuk persisten: tulis length-prefix, baca format
+ *  baru + lama "cycleId|busySinceElapsed|busySinceWall". */
+fun busyCycleText(cycleId: Long, busySinceElapsed: Long,
+                  busySinceWall: Long): String =
+    lengthPrefixed(listOf(cycleId.toString(),
+        busySinceElapsed.toString(), busySinceWall.toString()))
+fun busyCycleParse(content: String?): List<Long>? {
+    val text = content?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    val parts = parseLengthPrefixed(text)
+        ?: text.split("|").takeIf { it.size >= 3 } ?: return null
+    if (parts.size < 3) return null
+    val vals = parts.take(3).map { it.toLongOrNull() ?: return null }
+    return if (vals[0] > 0L) vals else null
+}
+/** Cooldown notif persisten: wall+elapsed, restart tidak reset.
+ *  Beda akun/sebab = kunci file terpisah di pemanggil. */
+fun notifyCooldownOkPersisted(lastWallMs: Long, lastElapsedMs: Long,
+                              nowWallMs: Long, nowElapsedMs: Long): Boolean {
+    if (lastWallMs <= 0L) return true
+    val wallAge = nowWallMs - lastWallMs
+    if (wallAge < 0L) return false
+    if (lastElapsedMs > 0L && nowElapsedMs >= lastElapsedMs)
+        return nowElapsedMs - lastElapsedMs >= 60_000L
+    return wallAge >= 60_000L
+}
+/** Exit-cache ikat jaringan + versi app: ganti jaringan/update
+ *  app = verifikasi ulang. Hash jaringan tanpa SSID mentah. */
+fun exitCacheContextOk(savedNetHash: String, currentNetHash: String,
+                       savedVersion: Int, currentVersion: Int): Boolean =
+    savedNetHash.isNotBlank() && savedNetHash == currentNetHash &&
+        savedVersion > 0 && savedVersion == currentVersion

@@ -10,8 +10,8 @@ android {
         applicationId = "id.apu.musecontrol"
         minSdk = 29
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.7.0.0.9-beta"
+        versionCode = 32
+        versionName = "0.7.0.0.10-beta"
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
     buildFeatures { compose = true }

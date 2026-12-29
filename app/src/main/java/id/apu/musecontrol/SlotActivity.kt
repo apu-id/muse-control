@@ -28,6 +28,7 @@ import android.webkit.ValueCallback
 import android.webkit.URLUtil
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
+import android.webkit.WebStorage
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ContentValues
@@ -285,6 +286,8 @@ open class SlotActivity : Activity() {
         if (resources.isEmpty()) { denyPerm(pending, true); return }
         pending.request.grant(resources)
         grantedMedia.addAll(resources); updateMediaIndicator()
+        runCatching { File(filesDir, "busy_$accountId")
+            .writeText("call") }
         handler.removeCallbacks(mediaWatch); handler.postDelayed(mediaWatch, 5000)
         if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources)
             AppLog.add(this, "INFO", "izin", pending.accountId,
@@ -313,6 +316,8 @@ open class SlotActivity : Activity() {
         if (grantedMedia.isEmpty()) return
         val labels = permLabel(grantedMedia.toTypedArray())
         stopMediaTracks(); grantedMedia.clear(); updateMediaIndicator()
+        if (!uploadPreparing) runCatching {
+            File(filesDir, "busy_$accountId").delete() }
         handler.removeCallbacks(mediaWatch)
         AppLog.add(this, "INFO", "izin", accountId,
             "$labels akun $accountLabel dihentikan saat background")
@@ -719,9 +724,13 @@ open class SlotActivity : Activity() {
         // Ketuk notif mendarat akun asal unduhan ini, bukan akun
         // yang kebetulan terakhir dibuka.
         val open = Intent(this, MainActivity::class.java)
+            .setData(android.net.Uri.parse(
+                "musecontrol://unduh/${job.accountId}/${job.id}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra("reopenAccountId", job.accountId)
+            .putExtra("reopenGeneration",
+                Slots.accountGeneration(this, job.accountId))
         b.setContentIntent(PendingIntent.getActivity(this, job.id * 4 + 2,
             open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         b.setAutoCancel(progress >= 100 || retry)
@@ -731,7 +740,13 @@ open class SlotActivity : Activity() {
                 retry -> 3
                 else -> 0 }
             val pi = PendingIntent.getBroadcast(this, code,
-                Intent(act).setPackage(packageName).putExtra("dlId", job.id),
+                Intent(act).setPackage(packageName)
+                    .setData(android.net.Uri.parse(
+                        "musecontrol://unduh/${job.accountId}/${job.id}/$act"))
+                    .putExtra("dlId", job.id)
+                    .putExtra("dlAccountId", job.accountId)
+                    .putExtra("dlGeneration",
+                        Slots.accountGeneration(this, job.accountId)),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             return NotificationCompat.Action(0, label, pi)
         }
@@ -744,14 +759,22 @@ open class SlotActivity : Activity() {
                 else "id.apu.musecontrol.DL_PAUSE",
                 downloadPauseButtonLabel(manual)))
             b.addAction(action("id.apu.musecontrol.DL_CANCEL", "Batalkan")) }
-        if (retry) b.addAction(action("id.apu.musecontrol.DL_RETRY", "Coba lagi akun ${job.label}"))
-        runCatching { nm.notify(job.id, b.build()) }
+        if (retry) b.addAction(action("id.apu.musecontrol.DL_RETRY", "Coba lagi unduhan akun ${job.label}"))
+        runCatching { nm.notify(downloadNotifyTag(job.accountId, job.id),
+            job.id, b.build()) }
     }
     private fun ensureDownloadReceiver() {
         if (downloadReceiver != null) return
         downloadReceiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 val id = i.getIntExtra("dlId", -1); val job = downloadJobs[id] ?: return
+                // Aksi unduhan akun/job/generasi lain ditolak:
+                // broadcast semua slot tidak boleh salah sasaran.
+                if (!downloadActionValid(i.getStringExtra("dlAccountId"),
+                        job.accountId, id, job.id,
+                        i.getIntExtra("dlGeneration", -1),
+                        Slots.accountGeneration(c, job.accountId)) ||
+                    job.accountId != accountId) return
                 when {
                     i.action?.endsWith("DL_CANCEL") == true -> {
                         // Loop20 batal notifikasi membunuh
@@ -808,10 +831,11 @@ open class SlotActivity : Activity() {
         val a = account; val f = forwarder
         val gateGen = exitGateGeneration
         // Exit mati = gagal tertutup, tidak pernah dialihkan IP asli.
-        if (job.accountId != accountId || gateHeld("download", gateGen)) {
+        if (job.accountId != accountId || !identityValid ||
+                gateHeld("download", gateGen)) {
             hideDownloadBar(job.id)
             notifyDownload(job, "Unduhan akun ${job.label} diblokir",
-                "Exit akun ${job.label} tidak tersedia. Coba lagi dari akun yang sama.",
+                "Jalur internet akun ${job.label} tidak tersedia. Coba lagi dari akun yang sama.",
                 retry = true); return
         }
         // Loop9 dedupe: retry download sama saat masih jalan
@@ -1090,7 +1114,7 @@ open class SlotActivity : Activity() {
                     else if (full) "Unduhan akun ${job.label} gagal: penyimpanan penuh"
                     else "Unduhan akun ${job.label} gagal",
                     if (full) "$rawName · file parsial dibuang · kosongkan ruang lalu coba lagi akun ${job.label}"
-                    else "$rawName · tidak dialihkan ke IP asli · coba lagi mulai dari awal akun ${job.label}",
+                    else "$rawName · tidak dialihkan ke internet biasa · coba lagi mulai dari awal akun ${job.label}",
                     retry = !cancelled)
             }
         }
@@ -1131,7 +1155,7 @@ open class SlotActivity : Activity() {
             // polling, isi akun lama tidak kilas.
             status.text = sessionPreparingLabel(accountLabel)
             status.contentDescription = status.text
-            swCleanupPending = true
+            swCleanupPending = true; swCleanupJsDone = false
             val gen = ++swCleanupGen
             handler.postDelayed({
                 if (swCleanupGen == gen && swCleanupPending &&
@@ -1149,17 +1173,28 @@ open class SlotActivity : Activity() {
                 "await Promise.all(ks.map(k=>caches.delete(k)));}" +
                 "return 'bersih'}catch(e){return 'gagal'}})()"
             val w = web
-            if (w == null) { swCleanupPending = false }
-            else runCatching { w.evaluateJavascript(js) { v ->
+            // WebView sudah tidak ada bukan bukti bersih:
+            // registrasi lama tetap di profil akun ini, sesi
+            // baru tetap tertahan sampai terverifikasi.
+            if (w == null) {
+                status.text = sessionNotReadyLabel(accountLabel)
+                status.contentDescription = status.text
+            } else runCatching { w.evaluateJavascript(js) { v ->
                 if (swCleanupGen == gen) {
                     if (v?.contains("bersih") == true &&
                             swCleanupGate(true, true, false) == "buka") {
-                        swCleanupPending = false
+                        swCleanupJsDone = true
+                        if (!sessionCookiePending)
+                            swCleanupPending = false
                         AppLog.add(applicationContext, "INFO", "sesi",
                             accountId, "service worker bersih terverifikasi: $event")
                     } else {
                         status.text = sessionNotReadyLabel(accountLabel)
                         status.contentDescription = status.text } } } }
+                .onFailure {
+                    if (swCleanupGen == gen) {
+                        status.text = sessionNotReadyLabel(accountLabel)
+                        status.contentDescription = status.text } }
             AppLog.add(applicationContext, "INFO", "sesi", accountId,
                 "service worker dibersihkan: $event")
         }
@@ -1175,10 +1210,56 @@ open class SlotActivity : Activity() {
                 status.text = staleMsg
                 status.contentDescription = staleMsg
                 status.announceForAccessibility(staleMsg) } }
+        // Draf identitas lama tidak diwariskan ke sesi berikut.
+        runCatching { File(filesDir, "draft_$accountId").delete() }
+        pendingDraft = ""; pendingDraftChat = ""; pendingDraftAt = 0L
+        draftUndoKind = ""; draftUndoText = ""; draftUndoChat = ""
+        draftChipBar?.visibility = android.view.View.GONE
+        if (event in setOf("logout", "hapus-akun")) {
+            // Gerbang dikunci + generasi naik tepat saat logout:
+            // worker lama, antre, dan unduhan jalan tidak lagi
+            // lolos cek akun+generasi+gerbang saat dispatch.
+            exitGateState = exitGateNext(exitGateState, "gagal")
+            exitGateGeneration++; lastExit = null
+            downloadRestart.clear()
+            downloadCancel.values.forEach { it.set(true) }
+            runCatching { File(filesDir,
+                "cookies_$accountId").delete() }
+            web?.let { runCatching { it.clearCache(true) }
+                runCatching { it.clearHistory() }
+                runCatching { it.clearFormData() } }
+            runCatching { WebStorage.getInstance().deleteAllData() }
+            // Cookie dibersihkan terverifikasi: sesi baru hanya
+            // siap sesudah callback ini + worker bersih.
+            sessionCookiePending = true
+            val gen = swCleanupGen
+            runCatching {
+                CookieManager.getInstance().removeAllCookies { ok ->
+                    sessionCookiePending = false
+                    CookieManager.getInstance().flush()
+                    if (ok == true && swCleanupJsDone &&
+                            swCleanupGen == gen)
+                        swCleanupPending = false
+                    else if (ok != true) {
+                        status.text =
+                            sessionNotReadyLabel(accountLabel)
+                        status.contentDescription = status.text } }
+            }.onFailure {
+                sessionCookiePending = false
+                status.text = sessionNotReadyLabel(accountLabel)
+                status.contentDescription = status.text }
+        }
         Avatars.delete(applicationContext, accountId)
         QuotaCache.delete(applicationContext, accountId)
         File(filesDir, "webstate_$accountId").delete()
         File(filesDir, "webpos_$accountId").delete()
+        runCatching { exitCacheFile(accountId).delete() }
+        runCatching { File(filesDir,
+            "renderer_alive_$accountId").delete() }
+        stopBusyWatch(false)
+        Slots.bumpAccountGeneration(applicationContext, accountId)
+        runCatching { File(filesDir, "busy_cycle_$accountId").delete() }
+        synchronized(notifyLock) { busyCycleActive = false }
         AppLog.add(applicationContext, "INFO", "sesi", accountId,
             "cache identitas diinvalidasi: $event")
     }
@@ -1237,28 +1318,28 @@ open class SlotActivity : Activity() {
         }
     }
 
-    private fun captureAvatar(w: WebView) {
-        if (gateHeld("avatar")) return
-        if (!prefetchOk(avatarForceRefresh)) return
+    private fun captureAvatar(w: WebView, backgroundWatch: Boolean = false): Boolean {
+        if (gateHeld("avatar")) return false
+        if (!backgroundWatch && !prefetchOk(avatarForceRefresh)) return false
         val now = System.currentTimeMillis()
         val delay = probeDelayMs(pageReadyAt, now, avatarForceRefresh)
         if (delay > 0) {
             handler.removeCallbacks(avatarRetry)
-            handler.postDelayed(avatarRetry, delay); return
+            handler.postDelayed(avatarRetry, delay); return false
         }
         lastHost = Uri.parse(w.url ?: "").host?.lowercase() ?: lastHost
-        if (!onMuse(w.url)) return
+        if (!onMuse(w.url)) return false
         // Sinkron state: belum ada avatar/refresh eksplisit = capture;
         // selain itu probe state ringan berkala terbatas selama slot
         // terbuka (15 dtk, maks 40x). State sama tidak capture/log.
         val hasCache = Avatars.hasValid(applicationContext, accountId)
-        val probe = hasCache && !avatarForceRefresh
-        if (probe && !avatarProbeAllowed(avatarProbes, lastAvatarProbeAt, now)) return
-        if (!probe && !avatarForceRefresh &&
+        val probe = (hasCache || backgroundWatch) && !avatarForceRefresh
+        if (probe && !backgroundWatch && !avatarProbeAllowed(avatarProbes, lastAvatarProbeAt, now)) return false
+        if (!probe && !backgroundWatch && !avatarForceRefresh &&
             Avatars.recentlyChecked(applicationContext, accountId) &&
-            now - lastAvatarAt < 3_600_000) return
+            now - lastAvatarAt < 3_600_000) return false
         if (!probe && avatarTries >= 20) {
-            if (now - lastAvatarAt < 120_000) return
+            if (now - lastAvatarAt < 120_000) return false
             avatarTries = 0
             AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar retry ronde baru")
         }
@@ -1266,13 +1347,13 @@ open class SlotActivity : Activity() {
         if (!probe && now - lastAvatarAt < minGap) {
             handler.removeCallbacks(avatarRetry)
             handler.postDelayed(avatarRetry, minGap - (now - lastAvatarAt))
-            return
+            return false
         }
         lastAvatarAt = now
         if (probe) { avatarProbes++; lastAvatarProbeAt = now } else avatarTries++
         if (!probe) AppLog.add(applicationContext, "DEBUG", "avatar", accountId,
             "avatar capture mulai percobaan $avatarTries")
-        runCatching {
+        val started = runCatching {
             w.evaluateJavascript("window.__mcAvatarMode=" +
                 (if (probe) 1 else if (avatarForceRefresh) 2 else 0) +
                 ";" + AVATAR_JS) { result ->
@@ -1287,12 +1368,13 @@ open class SlotActivity : Activity() {
         }.onFailure {
             AppLog.add(applicationContext, "WARN", "avatar", accountId,
                 "avatar gagal: evaluate-" + it.javaClass.simpleName)
-        }
+        }.isSuccess
         if (!probe) {
             handler.removeCallbacks(avatarRetry)
             val delay = avatarRetryDelayMs(avatarFailStreak)
             if (delay > 0) handler.postDelayed(avatarRetry, delay)
         }
+        return started
     }
 
     private var lastQuotaAt = 0L
@@ -1393,6 +1475,205 @@ open class SlotActivity : Activity() {
         handler.postDelayed(usageNav, 1500)
     }
 
+
+    // Notifikasi selesai per akun: siklus sibuk teramati,
+    // sekali notif per siklus, watch latar khusus saat sibuk.
+    private val notifyLock = Any()
+    @Volatile private var busyCycleActive = false
+    @Volatile private var busySinceElapsed = 0L
+    @Volatile private var doneNotifiedCycle = false
+    @Volatile private var busyWatchActive = false
+    @Volatile private var busyWatchUntilElapsed = 0L
+    private var lastDoneNotifyElapsed = 0L
+    private var busyWatchFailStreak = 0
+    private var busyWatchUnchangedStreak = 0
+    private var busyWatchLastState = ""
+    private fun notifyDoneEnabled(): Boolean =
+        runCatching { File(filesDir, "notify_done_on").readText()
+            .trim() != "0" }.getOrDefault(true)
+    private fun notifyPermissionGranted(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+    private val busyWatch = object : Runnable {
+        override fun run() {
+            val w = web
+            val state = Avatars.lastState(applicationContext, accountId)
+            if (w == null || resumed || !notifyDoneEnabled() ||
+                !notifyPermissionGranted() ||
+                !avatarBusyState(state) ||
+                android.os.SystemClock.elapsedRealtime() >
+                    busyWatchUntilElapsed) {
+                busyWatchActive = false
+                // Halaman tidak dibekukan: cache agresif, balik
+                // tanpa refresh. Timer watch saja yang berhenti.
+                return
+            }
+            val started = captureAvatar(w, backgroundWatch = true)
+            if (!started) busyWatchFailStreak++ else {
+                busyWatchFailStreak = 0
+                if (state == busyWatchLastState)
+                    busyWatchUnchangedStreak++
+                else { busyWatchUnchangedStreak = 0
+                    busyWatchLastState = state.orEmpty() }
+            }
+            if (busyWatchShouldStop(busyWatchFailStreak,
+                    busyWatchUnchangedStreak)) {
+                busyWatchActive = false
+                AppLog.add(applicationContext, "INFO", "notif",
+                    accountId, "watch selesai berhenti: probe " +
+                        "gagal/tanpa perubahan beruntun")
+                return
+            }
+            handler.postDelayed(this, 15_000L)
+        }
+    }
+    private fun startBusyWatch() {
+        // Izin ditolak: jangan watch, jangan nagging.
+        if (resumed || web == null || !notifyDoneEnabled() ||
+            !notifyPermissionGranted()) return
+        val state = Avatars.lastState(applicationContext, accountId)
+        if (!avatarBusyState(state)) return
+        if (busyWatchActive) return
+        busyWatchActive = true
+        busyWatchFailStreak = 0; busyWatchUnchangedStreak = 0
+        busyWatchLastState = state.orEmpty()
+        busyWatchUntilElapsed =
+            android.os.SystemClock.elapsedRealtime() + 60L * 60_000L
+        handler.removeCallbacks(busyWatch)
+        handler.postDelayed(busyWatch, 15_000L)
+        AppLog.add(applicationContext, "INFO", "notif", accountId,
+            "watch selesai latar mulai akun $accountLabel")
+    }
+    private fun stopBusyWatch(pauseWeb: Boolean) {
+        handler.removeCallbacks(busyWatch)
+        busyWatchActive = false
+        // pauseWeb sengaja tidak membekukan WebView (cache
+        // agresif); media sudah dipause selektif di onPause.
+    }
+    private fun busyCycleFile() = File(filesDir, "busy_cycle_$accountId")
+    private fun readBusyCycle(): List<Long>? = runCatching {
+        busyCycleParse(busyCycleFile().readText()) }.getOrNull()
+    /** true = terkirim/kalah klaim (siklus tutup), false =
+     *  tertahan cooldown, dijadwal ulang sekali. */
+    private fun notifyDone(cycleId: Long): Boolean {
+        if (resumed || !notifyDoneEnabled() ||
+            !notifyPermissionGranted()) return true
+        val nowE = android.os.SystemClock.elapsedRealtime()
+        val cdFile = File(filesDir, "notify_cooldown_" +
+            identityKeyForLog(notifyCooldownKey(accountId, "selesai")))
+        val cd = runCatching { cdFile.readText().split("|")
+            .mapNotNull { it.toLongOrNull() } }.getOrDefault(emptyList())
+        if (!notifyCooldownOkPersisted(cd.getOrNull(0) ?: 0L,
+                cd.getOrNull(1) ?: 0L, System.currentTimeMillis(), nowE)) {
+            // Siklus sah kedua <60dtk tidak tertelan: jadwal
+            // ulang sekali sesudah cooldown lewat.
+            val remain = 60_000L - (nowE - (cd.getOrNull(1) ?: nowE))
+            handler.postDelayed({
+                if (!resumed && notifyDone(cycleId))
+                    runCatching { busyCycleFile().delete() }
+            }, remain.coerceIn(1_000L, 61_000L))
+            return false
+        }
+        // Klaim atomik akun+siklus lintas proses: file klaim
+        // createNewFile, yang kalah diam.
+        val claim = File(filesDir, "notify_claim_${accountId}_$cycleId")
+        val won = runCatching { claim.createNewFile() }
+            .getOrDefault(false)
+        if (!won) return true
+        lastDoneNotifyElapsed = nowE
+        runCatching { cdFile.writeText(
+            System.currentTimeMillis().toString() + "|" + nowE) }
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("selesai",
+            "Selesai", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = Intent(this, MainActivity::class.java)
+            .setData(android.net.Uri.parse(
+                "musecontrol://selesai/$accountId"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("reopenAccountId", accountId)
+            .putExtra("reopenGeneration",
+                Slots.accountGeneration(this, accountId))
+        val pi = PendingIntent.getActivity(this,
+            doneNotifyId(accountId), open,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE)
+        val b = NotificationCompat.Builder(this, "selesai")
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("$accountLabel selesai")
+            .setContentText("Ketuk buat buka akun $accountLabel")
+            .setContentIntent(pi).setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(NotificationCompat.Builder(this, "selesai")
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("Muse Control")
+                .setContentText("Ada akun selesai").build())
+        runCatching { nm.notify(doneNotifyTag(accountId),
+            doneNotifyId(accountId), b.build()) }
+        AppLog.add(applicationContext, "INFO", "notif", accountId,
+            "notifikasi selesai akun $accountLabel")
+        return true
+    }
+    /** Satu pintu transisi state avatar buat notif selesai;
+     *  jalur ganda (bridge/save) tidak dobel karena siklus +
+     *  alreadyNotified dikunci di sini. */
+    private fun onAvatarStateChanged(prev: String?, next: String?) {
+        if (next == null || next !in AVATAR_STATES) return
+        var fireCycle: Long? = null
+        synchronized(notifyLock) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            when {
+                avatarBusyState(next) -> {
+                    val saved = readBusyCycle()
+                    if (saved == null) {
+                        val cycleId = System.currentTimeMillis()
+                        busyCycleActive = true
+                        busySinceElapsed = now
+                        doneNotifiedCycle = false
+                        runCatching { busyCycleFile().writeText(
+                            busyCycleText(cycleId, now,
+                                System.currentTimeMillis())) }
+                    } else {
+                        busyCycleActive = true
+                        busySinceElapsed = saved[1]
+                    }
+                    // Sibuk mulai sesudah onPause: watcher tunggal
+                    // dimulai dari sini juga.
+                    if (!resumed) handler.post { startBusyWatch() }
+                }
+                avatarDoneState(next) -> {
+                    val saved = readBusyCycle()
+                    val busyMs = when {
+                        saved != null && now >= saved[1] -> now - saved[1]
+                        busyCycleActive -> now - busySinceElapsed
+                        else -> 0L
+                    }
+                    val fire = doneNotifyDecision(
+                        if (saved != null || busyCycleActive) "working"
+                        else prev,
+                        next, resumed, notifyDoneEnabled(),
+                        notifyPermissionGranted(), busyMs,
+                        doneNotifiedCycle)
+                    if (fire) {
+                        doneNotifiedCycle = true
+                        fireCycle = saved?.get(0)
+                            ?: System.currentTimeMillis()
+                    } else if (saved != null && resumed) {
+                        runCatching { busyCycleFile().delete() }
+                    }
+                    busyCycleActive = false
+                }
+            }
+        }
+        if (avatarDoneState(next) && !resumed) stopBusyWatch(true)
+        fireCycle?.let { cycle ->
+            if (notifyDone(cycle))
+                runCatching { busyCycleFile().delete() }
+        }
+    }
+
     inner class AvatarBridge {
         private fun onMuseCached() = lastHost == "muse.ai" || lastHost.endsWith(".muse.ai")
 
@@ -1410,6 +1691,7 @@ open class SlotActivity : Activity() {
                 clean.isNotEmpty() &&
                     clean == Avatars.srcHash(applicationContext, accountId, cleanState),
                 avatarForceRefresh)
+            onAvatarStateChanged(last, cleanState)
             return when (decision) {
                 "simpan" -> {
                     avatarPendingPrevState = last
@@ -1456,6 +1738,7 @@ open class SlotActivity : Activity() {
                 if (Avatars.saveDataUrl(applicationContext, accountId, dataUrl, state)) {
                     avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
                     avatarForceRefresh = false
+                    onAvatarStateChanged(avatarPendingPrevState, state)
                     if (state != avatarPendingPrevState) AppLog.add(
                         applicationContext, "INFO", "avatar", accountId, "avatar-state-$state")
                     AppLog.add(applicationContext, "DEBUG", "avatar", accountId, "avatar tersimpan")
@@ -1510,6 +1793,7 @@ open class SlotActivity : Activity() {
                     }.getOrDefault(false)
                     if (ok) { avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
                         val state = Avatars.lastState(applicationContext, accountId)
+                        onAvatarStateChanged(avatarPendingPrevState, state)
                         if (state != avatarPendingPrevState) AppLog.add(
                             applicationContext, "INFO", "avatar", accountId,
                             "avatar-state-$state") }
@@ -1672,6 +1956,8 @@ open class SlotActivity : Activity() {
         avatarForceRefresh = intent.getBooleanExtra("refreshAvatar", false)
         accountId = a.id
         accountLabel = a.label
+        slotIndex = intent.getIntExtra("slotIndex", -1)
+        slotGeneration = intent.getIntExtra("slotGeneration", 0)
         // Privasi Recents saja, screenshot/record user TIDAK
         // diblokir (FLAG_SECURE lama bikin slot hitam total di
         // screen record). API 33+ thumbnail Recents dimatikan;
@@ -1705,6 +1991,7 @@ open class SlotActivity : Activity() {
         // Must run before any WebView or CookieManager use in this process.
         runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
         AppLog.add(this, "DEBUG", "slot", a.id, "proses slot siap")
+        swClientFailed = !installSwClientClosed(a)
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
             setBackgroundColor(materialYouColor(this@SlotActivity, "background")) }
         status = TextView(this).apply { text = a.label
@@ -1729,7 +2016,10 @@ open class SlotActivity : Activity() {
             setOnClickListener { tick()
                 AppLog.add(this@SlotActivity, "INFO", "halaman", accountId,
                     "refresh-alasan: manual")
-                if (!gateHeld("load")) web?.reload() }
+                if (swCleanupPending) {
+                    status.text = sessionNotReadyLabel(accountLabel)
+                    status.contentDescription = status.text
+                } else if (!gateHeld("load")) web?.reload() }
         })
         root.addView(bar)
         disconnectBannerView = TextView(this).apply {
@@ -1826,20 +2116,29 @@ open class SlotActivity : Activity() {
         draftChipBar?.addView(draftActions)
         root.addView(draftChipBar)
         setContentView(root)
+        if (swClientFailed) {
+            status.text = "Diblokir: jalur internet akun ini " +
+                "tidak bisa diamankan di HP ini"
+            status.contentDescription = status.text
+            return
+        }
         if (a.type == "none") {
             if (unlockMode) { unlockStart(); if (!a.strict) load(a) }
-            else if (a.strict) blockExit("akun tanpa proxy") else load(a)
+            else if (a.strict) blockExit("akun ini belum punya jalur internet khusus") else load(a)
             return
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             AppLog.add(this, "ERROR", "proxy", a.id, "WebView tidak mendukung proxy aman, halaman diblokir")
-            status.text = "Diblokir: WebView HP ini tidak mendukung proxy yang aman"
+            status.text = "Diblokir: HP ini tidak mendukung jalur internet aman untuk akun ini"
+            status.contentDescription = status.text
             return
         }
-        connect(a)
+        connect(a, useExitCache = true)
     }
 
+    private var slotIndex = -1
+    private var slotGeneration = 0
     private lateinit var account: Account
     private var disconnectBannerView: TextView? = null
     // Loop4 gerbang exit nyata: satu pintu load/avatar/kuota/
@@ -1872,6 +2171,9 @@ open class SlotActivity : Activity() {
     // Loop11 SW cleanup terverifikasi sebelum load baru.
     @Volatile private var swCleanupPending = false
     @Volatile private var swCleanupGen = 0
+    @Volatile private var swCleanupJsDone = false
+    @Volatile private var sessionCookiePending = false
+    @Volatile private var swClientFailed = false
     private val activeDownloadKeys =
         java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var cachedPageTitle = ""
@@ -1972,9 +2274,11 @@ open class SlotActivity : Activity() {
             Triple(accountId, it,
                 now - (pendingRetrySince[it] ?: now)) })
             .map { it.second }
-        val gen = exitGateGeneration
-        val key = exitGateSingleFlightKey(accountId, gen)
         for (channel in order) {
+            // Generasi dibaca ulang tepat saat dispatch kanal
+            // ini, bukan sekali saat antre mulai diproses.
+            val gen = exitGateGeneration
+            val key = exitGateSingleFlightKey(accountId, gen)
             // Loop18 satu titik keputusan dispatch: antre
             // basi (akun/generasi/logout=gerbang terkunci)
             // dibuang di sini, bukan dijalankan.
@@ -2191,11 +2495,11 @@ open class SlotActivity : Activity() {
         loadingRetry?.apply {
             isEnabled = retryAllowedForCause(loadingCause,
                 loadingRetryAttempts)
-            text = if (isEnabled) "Coba lagi" else "Coba lagi habis"
+            text = if (isEnabled) "Coba lagi koneksi" else "Coba lagi koneksi habis"
         }
         retry?.apply {
             isEnabled = loadingRetryAllowed(exitRetryAttempts)
-            text = if (isEnabled) "Coba lagi" else "Coba lagi habis"
+            text = if (isEnabled) "Coba lagi koneksi" else "Coba lagi koneksi habis"
         }
         // Batal/tunda: fokus balik pemicu, tanpa pengumuman ekstra.
         if (retryFocusAfter("batal") == "pemicu")
@@ -2284,7 +2588,7 @@ open class SlotActivity : Activity() {
         lastDisconnectMsg = msg
         disconnectBannerView?.apply { text = msg; contentDescription = msg
             visibility = android.view.View.VISIBLE }
-        status.text = msg
+        status.text = msg; status.contentDescription = msg
     }
     private fun hideDisconnect() {
         lastDisconnectMsg = null
@@ -2488,8 +2792,8 @@ open class SlotActivity : Activity() {
                 gravity = android.view.Gravity.CENTER
                 visibility = android.view.View.GONE
                 loadingRetry = Button(this@SlotActivity).apply {
-                    text = "Coba lagi"
-                    contentDescription = "Coba lagi memuat akun $accountLabel"
+                    text = "Coba lagi koneksi"
+                    contentDescription = "Coba lagi koneksi akun $accountLabel"
                     minHeight = (48 * d).toInt()
                     // Lebar minimum tetap: label countdown/coba
                     // sekarang tidak menggeser tombol/kartu.
@@ -2502,7 +2806,7 @@ open class SlotActivity : Activity() {
                                 loadingRetryAttempts)) {
                             text = if (loadingCause in listOf(
                                     "sesi-kedaluwarsa", "checkpoint"))
-                                "Login ulang dulu" else "Coba lagi habis"
+                                "Login ulang dulu" else "Coba lagi koneksi habis"
                             isEnabled = false
                             return@setOnClickListener }
                         val backoff = retryBackoffMs(loadingRetryAttempts)
@@ -2516,10 +2820,10 @@ open class SlotActivity : Activity() {
                                 connect(account) else web?.reload()
                             if (retryAllowedForCause(loadingCause,
                                     loadingRetryAttempts)) {
-                                isEnabled = true; text = "Coba lagi"
+                                isEnabled = true; text = "Coba lagi koneksi"
                             } else {
                                 isEnabled = false
-                                text = "Coba lagi habis"
+                                text = "Coba lagi koneksi habis"
                             }
                         } } }
                 addView(loadingRetry)
@@ -2612,7 +2916,111 @@ open class SlotActivity : Activity() {
         handler.post(poll)
     }
 
-    private fun connect(a: Account) {
+
+    private fun proxyHash(a: Account): String =
+        // Ikat konfigurasi penuh + akun + salt instalasi;
+        // yang disimpan cuma hash, token/cookie nol di file.
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(listOf(AppLog.identitySalt(applicationContext),
+                a.id, a.type, a.host, a.port.toString(),
+                a.user, a.pass, a.path, a.backup,
+                a.strict.toString())
+                .let { lengthPrefixed(it) }.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    private fun exitCacheFile(id: String) =
+        File(filesDir, "exit_verified_$id")
+    private fun networkHash(): String = runCatching {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val net = cm.activeNetwork
+        val caps = net?.let { cm.getNetworkCapabilities(it) }
+        val lp = net?.let { cm.getLinkProperties(it) }
+        val raw = listOf(
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI).toString(),
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR).toString(),
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN).toString(),
+            lp?.interfaceName.orEmpty(),
+            lp?.dnsServers?.joinToString(",") { it.hostAddress.orEmpty() }.orEmpty()
+        )
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(lengthPrefixed(listOf(
+                AppLog.identitySalt(applicationContext)) + raw)
+                .toByteArray()).joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
+    private fun appVersionCode(): Int = runCatching {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionCode
+    }.getOrDefault(0)
+    private fun saveExitCache(a: Account, exit: String,
+                              route: String = "utama") {
+        runCatching { exitCacheFile(a.id).writeText(
+            System.currentTimeMillis().toString() + "\n" +
+            android.os.SystemClock.elapsedRealtime().toString() +
+            "\n" + proxyHash(a) + "\n" + exit + "\n" +
+            networkHash() + "\n" + appVersionCode() + "\n" + route) }
+    }
+    /** Cache verifikasi exit 15 menit: lewati probe, load tetap
+     *  lewat forwarder fail-closed. Strict tidak pakai cache. */
+    private fun tryExitCache(a: Account, f: Forwarder): Boolean {
+        if (a.strict || f.blocked) return false
+        val lines = runCatching {
+            exitCacheFile(a.id).readLines() }.getOrNull() ?: return false
+        val ts = lines.getOrNull(0)?.toLongOrNull() ?: return false
+        val elapsed = lines.getOrNull(1)?.toLongOrNull()
+            ?: return false
+        val hash = lines.getOrNull(2).orEmpty()
+        val exit = lines.getOrNull(3).orEmpty()
+        val now = System.currentTimeMillis()
+        if (exit.isBlank() || !exitCacheValid(ts, now, hash,
+                proxyHash(a), elapsed,
+                android.os.SystemClock.elapsedRealtime()) ||
+            !exitCacheContextOk(lines.getOrNull(4).orEmpty(),
+                networkHash(),
+                lines.getOrNull(5)?.toIntOrNull() ?: 0,
+                appVersionCode()) ||
+            !exitCacheRouteOk(lines.getOrNull(6).orEmpty(),
+                if (f.onBackup) "cadangan" else "utama"))
+            return false
+        lastExit = exit; exitVerifiedAtMs = ts
+        exitGateState = exitGateNext(exitGateState, "lolos")
+        hideDisconnect()
+        val routeLabel = if (lines.getOrNull(6) == "cadangan")
+            "jalur cadangan" else "jalur utama"
+        status.text = "${a.label} | jalur internet: " +
+            exit.removeSuffix(" (cadangan)") + " · " + routeLabel +
+            " · " + exitCacheAgeLabel(now - ts) +
+            " (data tersimpan)"
+        status.contentDescription = status.text
+        Events.add(this, a.id, "exit", exit)
+        AppLog.add(this, "INFO", "proxy", a.id,
+            "data jalur tersimpan dipakai, " + exitCacheAgeLabel(now - ts) +
+            ", load tetap lewat forwarder fail-closed")
+        if (web == null) load(a)
+        dispatchPendingRetry(); unlockStart()
+        return true
+    }
+
+    /** SW client dipasang awal proses slot, default tertutup:
+     *  fetch service worker lama ditahan 503 sampai gerbang
+     *  jalur terbuka, bukan menunggu load pertama. */
+    private fun installSwClientClosed(a: Account): Boolean {
+        if (a.type == "none" && !a.strict) return true
+        return runCatching {
+            ServiceWorkerController.getInstance()
+                .setServiceWorkerClient(object : ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(
+                        request: WebResourceRequest): WebResourceResponse? =
+                        if (gateAllows("service-worker")) null
+                        else WebResourceResponse("text/plain",
+                            "utf-8", 503, "jalur belum terverifikasi",
+                            emptyMap(),
+                            java.io.ByteArrayInputStream(ByteArray(0)))
+                })
+        }.onFailure {
+            AppLog.add(this, "ERROR", "sesi", a.id,
+                "penjaga worker gagal dipasang, halaman diblokir")
+        }.isSuccess
+    }
+    private fun connect(a: Account, useExitCache: Boolean = false) {
         identityValid = true
         // Generasi baru tiap verifikasi: respons lama dibuang,
         // semua jalur menunggu pintu yang sama (single-flight).
@@ -2629,7 +3037,7 @@ open class SlotActivity : Activity() {
         retryDefer = null
         status.text = skeletonGateWaitLabel(a.label)
         status.contentDescription = status.text
-        showLoading("Mengecek proxy akun ini…")
+        showLoading("Memeriksa jalur internet akun ini…")
         val f = Forwarder(a,
             {
                 AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it")
@@ -2638,14 +3046,36 @@ open class SlotActivity : Activity() {
             { n ->
                 AppLog.add(applicationContext, "WARN", "proxy", a.id,
                     "exit pindah ke proxy " + if (n == 1) "cadangan" else "utama")
-                // After the page is up, look up and record the new exit.
-                runOnUiThread { val current = forwarder; if (web != null && current != null) check(a, current) }
+                // Rute berubah tidak diam: label rute nyata tampil
+                // dan exit diperiksa ulang; callback forwarder
+                // lama/akun lain dibuang.
+                runOnUiThread {
+                    val current = forwarder
+                    if (current != null && a.id == accountId &&
+                            (web != null ||
+                                exitGateState == "terbuka")) {
+                        status.text = "${a.label} | jalur " +
+                            (if (n == 1) "cadangan" else "utama") +
+                            ", memeriksa ulang…"
+                        status.contentDescription = status.text
+                        check(a, current) } }
             })
         forwarder = f
         f.start()
         AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a) + ", WebView slot ini lewat forwarder lokal akun ini")
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
-        ProxyController.getInstance().setProxyOverride(config, mainExecutor) { check(a, f) }
+        val connectGen = exitGateGeneration
+        ProxyController.getInstance().setProxyOverride(
+            config, mainExecutor) {
+            // Callback override lama dibuang: tidak membuka
+            // gerbang forwarder/generasi baru.
+            if (!isDestroyed && f === forwarder &&
+                    connectGen == exitGateGeneration &&
+                    a.id == accountId) {
+                if (!(useExitCache && tryExitCache(a, f)))
+                    check(a, f)
+            }
+        }
     }
 
     /** Strict mode: two failed probes in a row block the page. */
@@ -2655,7 +3085,7 @@ open class SlotActivity : Activity() {
         thread {
             val dead = !f.healthy() && !f.healthy()
             probing.set(false)
-            if (dead) runOnUiThread { if (f === forwarder && !f.blocked) blockExit("proxy tidak bisa dipakai") }
+            if (dead) runOnUiThread { if (f === forwarder && !f.blocked) blockExit("jalur internet tidak bisa dipakai") }
         }
     }
     // Health poll juga jalan selama cek video, bukan cuma mode ketat:
@@ -2690,9 +3120,11 @@ open class SlotActivity : Activity() {
         webWrap = null; loadingOverlay = null; loadingText = null; loadingActions = null
         loadingRetry = null; loadingLogin = null; loadingCancel = null; loadingDefer = null
         web = null
+        runCatching { exitCacheFile(accountId).delete() }
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
         Events.add(this, accountId, "exit", "diblokir")
         status.text = "$accountLabel | Diblokir: $reason"
+        status.contentDescription = status.text
         // Hitam jangan diam: skeleton nama akun + sebab + coba
         // lagi/kembali (showRetry), bukan layar kosong.
         showSkeleton(true)
@@ -2708,7 +3140,7 @@ open class SlotActivity : Activity() {
         // tidak terkunci.
         retry = Button(this).apply {
             text = if (loadingRetryAllowed(exitRetryAttempts))
-                "Coba lagi" else "Coba lagi habis"
+                "Coba lagi koneksi" else "Coba lagi koneksi habis"
             isEnabled = loadingRetryAllowed(exitRetryAttempts)
             minHeight = (48 * resources.displayMetrics.density).toInt()
             minWidth = (220 * resources.displayMetrics.density).toInt()
@@ -2722,7 +3154,7 @@ open class SlotActivity : Activity() {
                 if (retryPending != null) {
                     runRetryNow(); return@setOnClickListener }
                 if (!loadingRetryAllowed(exitRetryAttempts)) {
-                    text = "Coba lagi habis"; isEnabled = false
+                    text = "Coba lagi koneksi habis"; isEnabled = false
                     return@setOnClickListener
                 }
                 val backoff = retryBackoffMs(exitRetryAttempts)
@@ -2849,14 +3281,16 @@ open class SlotActivity : Activity() {
                 }
                 val exit = result.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
                 lastExit = exit
-                if (exit != null) exitVerifiedAtMs =
+                if (exit != null) { exitVerifiedAtMs =
                     System.currentTimeMillis()
+                    saveExitCache(a, exit,
+                        if (f.onBackup) "cadangan" else "utama") }
                 exitGateState = exitGateNext(exitGateState,
                     if (exit != null) "lolos" else "gagal")
                 if (exit != null && exitRetryAttempts > 0)
                     announceRetryOnce("berhasil")
                 if (exit == null && unlockMode) { unlockStart(); return@runOnUiThread }
-                if (exit == null && a.strict) { blockExit("cek exit gagal"); return@runOnUiThread }
+                if (exit == null && a.strict) { blockExit("pemeriksaan jalur internet gagal"); return@runOnUiThread }
                 Events.add(this, a.id, "exit", exit ?: "proxy gagal")
                 if (exit == null) { showDisconnect(disconnectKind(networkUp(), true, false)); showSkeleton(true); if (web == null) showRetry()
                     // Timeout != exit mati: label kedaluwarsa jujur.
@@ -2865,7 +3299,7 @@ open class SlotActivity : Activity() {
                             exitGateState, timedOut = true,
                             flapping = false)
                         status.contentDescription = status.text } }
-                else { hideDisconnect(); status.text = "${a.label} | exit: $exit · " + exitGateVerifiedAgeLabel(System.currentTimeMillis() - exitVerifiedAtMs); if (web == null) load(a); dispatchPendingRetry(); unlockStart() }
+                else { hideDisconnect(); status.text = "${a.label} | jalur internet: $exit · " + exitGateVerifiedAgeLabel(System.currentTimeMillis() - exitVerifiedAtMs); if (web == null) load(a); dispatchPendingRetry(); unlockStart() }
             }
         }
     }
@@ -2892,8 +3326,8 @@ open class SlotActivity : Activity() {
         // Optimasi WebView aman (webViewPerfProfile): hardware accel di
         // manifest, HTTP cache + service worker situs (LOAD_DEFAULT),
         // DOM storage/database per data-directory akun ini, renderer
-        // penting saat foreground dan waived saat tersembunyi (cache
-        // akun lain tidak rebutan), pre-raster terbatas 1 WebView/slot.
+        // penting dan tidak waived (renderer slot hidup tidak
+        // dibunuh saat tersembunyi), pre-raster 1 WebView/slot.
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         @Suppress("DEPRECATION") w.settings.databaseEnabled = true
@@ -2905,7 +3339,7 @@ open class SlotActivity : Activity() {
         w.settings.displayZoomControls = false
         w.settings.textZoom = 100
         runCatching { w.setRendererPriorityPolicy(
-            WebView.RENDERER_PRIORITY_IMPORTANT, true) }
+            WebView.RENDERER_PRIORITY_IMPORTANT, false) }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.OFF_SCREEN_PRERASTER))
             runCatching { WebSettingsCompat.setOffscreenPreRaster(w.settings, true) }
         if (a.type == "none") {
@@ -2946,21 +3380,7 @@ open class SlotActivity : Activity() {
                 } catch(e) {} })();
             """.trimIndent(), setOf("*"))
         }
-        // Loop9 service worker: fetch SW ditahan 503 saat
-        // gerbang akun proxy tertutup (registrasi lama tidak
-        // fetch/resume sebelum TERBUKA); akun direct bebas.
-        if (a.type != "none") runCatching {
-            ServiceWorkerController.getInstance()
-                .setServiceWorkerClient(object : ServiceWorkerClient() {
-                    override fun shouldInterceptRequest(
-                        request: WebResourceRequest): WebResourceResponse? =
-                        if (gateAllows("service-worker")) null
-                        else WebResourceResponse("text/plain",
-                            "utf-8", 503, "exit belum terverifikasi",
-                            emptyMap(),
-                            java.io.ByteArrayInputStream(ByteArray(0)))
-                })
-        }
+        // SW client sudah dipasang awal proses (tertutup).
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.settings.setGeolocationEnabled(false)
@@ -3068,7 +3488,7 @@ open class SlotActivity : Activity() {
                     "sesi" -> "sesi-kedaluwarsa"; else -> "belum-pasti" }
                 showDisconnect(kind)
                 showLoading("$accountLabel | Halaman gagal dimuat ($cause). " +
-                    "Coba lagi atau kembali; ketikan utuh.")
+                    "Coba lagi koneksi atau kembali; ketikan utuh.")
                 loadingActions?.visibility = android.view.View.VISIBLE
                 loadingRetry?.visibility = android.view.View.VISIBLE
                 loadingCancel?.visibility = android.view.View.VISIBLE
@@ -3093,6 +3513,8 @@ open class SlotActivity : Activity() {
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 rendererCrashes++
+                runCatching { File(filesDir,
+                    "renderer_alive_$accountId").delete() }
                 exitGateState = exitGateNext(exitGateState, "renderer-crash")
                 exitGateGeneration++
                 AppLog.add(applicationContext, "WARN", "slot", accountId,
@@ -3112,7 +3534,8 @@ open class SlotActivity : Activity() {
                 // Buat ulang WebView akun ini saja; slot lain tidak disentuh.
                 if (!rendererRecreateAllowed(rendererCrashes)) {
                     handler.post {
-                        status.text = "$accountLabel | Renderer mati berulang, berhenti buat ulang otomatis. Kembali ke daftar lalu buka lagi."
+                        status.text = "$accountLabel | Halaman berhenti berulang, tidak dimuat ulang otomatis. Kembali ke daftar lalu buka lagi."
+                        status.contentDescription = status.text
                         showDisconnect("belum-pasti")
                     }
                     return true
@@ -3122,7 +3545,8 @@ open class SlotActivity : Activity() {
                     webWrap?.let { root.removeView(it) }
                     webWrap = null; loadingOverlay = null; loadingText = null; loadingActions = null
                     runCatching { view.destroy() }; web = null
-                    status.text = "$accountLabel | Renderer mati, memuat ulang…"
+                    status.text = "$accountLabel | Halaman berhenti, memuat ulang…"
+                    status.contentDescription = status.text
                     // Gerbang terkunci lagi: verifikasi ulang dulu,
                     // bukan load langsung lewat jalur belum terbukti.
                     if (account.type != "none") connect(account)
@@ -3142,13 +3566,38 @@ open class SlotActivity : Activity() {
                         "logout terdeteksi, WebView instance dihancurkan")
                     invalidateIdentityCache("logout")
                     report("Mati")
-                    handler.removeCallbacksAndMessages(null)
-                    view.stopLoading(); view.destroy(); web = null
-                    status.text = "$accountLabel | Logout, buka lagi dari daftar"
+                    // Polling berhenti, tapi batas waktu cleanup
+                    // sesi tetap hidup; WebView disembunyikan
+                    // (bukan langsung dihancurkan) supaya
+                    // pembersihan worker/cookie bisa terverifikasi.
+                    handler.removeCallbacks(watch)
+                    handler.removeCallbacks(approve)
+                    handler.removeCallbacks(health)
+                    handler.removeCallbacks(avatarRetry)
+                    handler.removeCallbacks(unlockPoll)
+                    stopBusyWatch(false)
+                    view.stopLoading()
+                    webWrap?.visibility = android.view.View.GONE
+                    handler.postDelayed({
+                        if (web === view) {
+                            runCatching { view.destroy() }
+                            web = null } }, 8_500)
+                    status.text = if (swCleanupPending)
+                        sessionPreparingLabel(accountLabel)
+                    else "$accountLabel | Logout, buka lagi dari daftar"
+                    status.contentDescription = status.text
                     return
                 }
                 // First paint selesai: overlay turun, halaman interaktif.
                 hideLoading(); hideDisconnect()
+                runCatching { File(filesDir,
+                    "renderer_alive_$accountId").writeText(
+                    rendererMarkerText(slotIndex, accountId,
+                        slotGeneration, android.os.Process.myPid(),
+                        android.os.SystemClock.elapsedRealtime(),
+                        processTokenFromStat(runCatching {
+                            File("/proc/self/stat").readText() }
+                            .getOrNull()) ?: "")) }
                 // Loop9 judul cache dari event navigasi saja
                 // (tanpa polling JS), label bawa umur.
                 cachedPageTitle = view.title.orEmpty()
@@ -3171,7 +3620,7 @@ open class SlotActivity : Activity() {
                 lastHost = Uri.parse(url).host?.lowercase() ?: ""
                 // Host only: paths and queries can carry tokens.
                 AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
-                if (onMuse(url)) handler.postDelayed({ if (web === view) captureAvatar(view) }, 8500)
+                if (onMuse(url)) handler.postDelayed({ if (web === view) { captureAvatar(view) } }, 8500)
                 if (usageMode) startUsageNav()
                 else if (onMuse(url)) captureQuota(view)
             }
@@ -3460,7 +3909,7 @@ open class SlotActivity : Activity() {
         if (intent.getBooleanExtra("refreshAvatar", false)) {
             avatarForceRefresh = true; avatarStopped = false
             avatarProbes = 0; lastAvatarProbeAt = 0L
-            web?.let { captureAvatar(it) }
+            web?.let { captureAvatar(it); Unit }
         }
         if (intent.getBooleanExtra("unlock", false) && unlockPhase == 0 && !unlockFinalDone) {
             unlockMode = true; unlockStart()
@@ -3483,6 +3932,9 @@ open class SlotActivity : Activity() {
     }
     override fun onResume() {
         super.onResume(); resumed = true; refreshMediaPermissions()
+        stopBusyWatch(false)
+        runCatching { getSystemService(NotificationManager::class.java)
+            .cancel(doneNotifyTag(accountId), doneNotifyId(accountId)) }
         // Balik foreground/picker: halaman yang sama dilanjut,
         // TIDAK reload/connect ulang (cache-hit). Sebab putus
         // kalau ada tercatat di log upload/halaman/slot.
@@ -3525,11 +3977,10 @@ open class SlotActivity : Activity() {
         web?.let { saveWebState(it) }
         // Slot background + memori rendah: usir diri sendiri (state sudah
         // disimpan, buka lagi pulih tanpa mulai nol). Foreground aman.
-        if (!resumed && level >=
-            android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
-            unlockPhase == 0) {
+        if (slotTrimShouldFinish(level, resumed,
+                unlockPhase != 0, busyWatchActive)) {
             AppLog.add(this, "WARN", "slot", accountId,
-                "Ditangguhkan memori rendah (trim $level), sesi tetap")
+                "Ditangguhkan memori kritis (trim $level), sesi tetap")
             handler.removeCallbacksAndMessages(null)
             web?.let { it.stopLoading(); it.onPause(); it.destroy() }; web = null
             finish()
@@ -3549,6 +4000,7 @@ open class SlotActivity : Activity() {
             handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry)
             handler.removeCallbacks(usageNav); handler.removeCallbacks(health)
             handler.removeCallbacks(watch); handler.removeCallbacks(approve)
+            handler.removeCallbacks(busyWatch); busyWatchActive = false
             web?.let { saveWebState(it) }
             CookieManager.getInstance().flush(); super.onPause(); return
         }
@@ -3560,10 +4012,12 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry); handler.removeCallbacks(usageNav)
         handler.removeCallbacks(health); handler.removeCallbacks(watch)
         handler.removeCallbacks(approve)
-        // Background: auto-approve/polling/media pause semua.
+        // Background: polling berat berhenti, media pause, tapi
+        // halaman slot hidup TIDAK dibekukan (cache agresif +
+        // deteksi selesai). Watch avatar khusus jalan kalau sibuk.
         web?.evaluateJavascript(
             "document.querySelectorAll('video,audio').forEach(m=>m.pause())", null)
-        web?.onPause()
+        startBusyWatch()
         CookieManager.getInstance().flush(); super.onPause()
     }
     override fun onSaveInstanceState(outState: Bundle) {
@@ -3581,6 +4035,10 @@ open class SlotActivity : Activity() {
         if (!resumed) web?.let { saveWebState(it) }
     }
     override fun onDestroy() {
+        stopBusyWatch(false)
+        runCatching { File(filesDir,
+            "renderer_alive_$accountId").delete() }
+        runCatching { File(filesDir, "busy_$accountId").delete() }
         cancelRetryCountdown()
         // Slot ditutup user/sistem di tengah cek: finalisasi sekarang,
         // jangan tinggalkan kartu "jalan" dan antrian bulk macet.

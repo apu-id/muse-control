@@ -1,6 +1,6 @@
 # RESEARCH — App Multi-Akun Muse versi kita
 27 Des 2026 · swarm 6 jalur · belum build, nunggu verdict Regsi + konsultasi Claude
-Draft fitur: DRAFT-FITUR.md · Repo: apute098/muse-control (publik)
+Draft fitur: DRAFT-FITUR.md · Repo: apute098/muse-control
 
 ## Rekomendasi arsitektur (satu kalimat)
 Kotlin native satu proses, AndroidX WebKit **Multi-Profile** per akun,
@@ -126,7 +126,7 @@ identitas anti-salah-akun, health check satu layar, ringan (LRU WebView).
 5. Keystore signing hilang → backup terenkripsi wajib sejak rilis pertama.
 
 ## Keputusan yang butuh Regsi
-- Nama app + package id (repo sementara: muse-multi).
+- Nama app + package id (repo: muse-control).
 - Kuota: label tidak tersedia, atau fase 2 scrape DOM berlabel stale?
 - Simultan banyak akun wajib, atau satu aktif cukup? (Menentukan arsitektur.)
 - Akun spike pertama: farm (disarankan) atau utama?

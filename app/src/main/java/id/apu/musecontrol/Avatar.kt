@@ -184,8 +184,9 @@ object Avatars {
     }
     fun decodeBounded(f: File, maxSide: Int = 256): Bitmap? {
         if (!f.isFile || f.length() <= 0 || f.length() > 8_000_000) return null
-        val cacheKey = f.absolutePath + "|" + f.lastModified() +
-            "|" + f.length() + "|" + maxSide
+        val cacheKey = lengthPrefixed(listOf(f.absolutePath,
+            f.lastModified().toString(), f.length().toString(),
+            maxSide.toString()))
         decodeCache.get(cacheKey)?.let { return it }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // File korup: bounds gagal = kosong jujur (inisial tampil),
@@ -212,7 +213,21 @@ object Avatars {
                     decodeCache.remove(victim)
                 }
             }
-            if (avatarCacheFits(decodeCache.size(), addBytes))
+            // Cap entri RAM terpisah cap byte/disk: eviksi LRU
+            // tidak terlihat sampai ada slot entri.
+            if (!avatarCacheEntryAllowed(
+                    decodeCache.snapshot().size)) {
+                val keys = decodeCache.snapshot().keys.toList()
+                val visible = keys.filter {
+                    keyAccountVisible(it) }.toSet()
+                for (victim in frameEvictOrder(keys, visible, null)) {
+                    if (avatarCacheEntryAllowed(
+                            decodeCache.snapshot().size)) break
+                    decodeCache.remove(victim)
+                }
+            }
+            if (avatarCacheFits(decodeCache.size(), addBytes) &&
+                avatarCacheEntryAllowed(decodeCache.snapshot().size))
                 decodeCache.put(cacheKey, bmp)
         }
         return bmp
@@ -239,7 +254,13 @@ object Avatars {
 
     fun recentlyChecked(context: Context, accountId: String): Boolean {
         val f = checkFile(context, accountId)
-        if (!f.isFile || System.currentTimeMillis() - f.lastModified() >= 86_400_000)
+        // Jendela 24 jam + jitter deterministik per akun:
+        // refresh avatar 24 akun tidak kedaluwarsa serentak.
+        // Skala jitter TTL avatar (7 hari) ke jendela 24 jam:
+        // tambahan 0..~2,4 jam, bukan 0..16 jam.
+        val window = 86_400_000L +
+            ttlJitterMs("avatar", accountId) / 7L
+        if (!f.isFile || System.currentTimeMillis() - f.lastModified() >= window)
             return false
         return true
     }

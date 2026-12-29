@@ -187,7 +187,7 @@ class RulesTest {
     @Test fun statusTeksOnlineTanpaDot() {
         // Tampil teks Online/Offline/Captcha, nilai internal tetap lama.
         assertEquals("Online", statusLabel("Hidup"))
-        assertEquals("Offline", statusLabel("Mati"))
+        assertEquals("Keluar", statusLabel("Mati"))
         assertEquals("Captcha", statusLabel("Captcha"))
         assertEquals("Belum dicek", statusLabel(null))
         assertEquals("Belum dicek", statusLabel("Belum dicek"))
@@ -219,14 +219,14 @@ class RulesTest {
 
     @Test fun kartuRingkasDanAvatarIdleWaking() {
         // Screenshot 0.7.0.0.5: persen kuota + jam kepotong ellipsis.
-        assertEquals("JP Nishio · Kuota 81%",
+        assertEquals("Jalur internet: JP Nishio · Kuota 81%",
             cardExitQuotaLine("JP / Nishio", "Hidup", "Kuota 81%"))
-        assertEquals("JP Nishio · Kuota —",
+        assertEquals("Jalur internet: JP Nishio · Kuota —",
             cardExitQuotaLine("JP / Nishio", "Hidup", "Kuota —"))
         // Offline: exit stale dilabeli terakhir, bukan kayak aktif.
-        assertEquals("Terakhir JP Nishio · Kuota —",
+        assertEquals("Terakhir Jalur internet: JP Nishio · Kuota —",
             cardExitQuotaLine("JP / Nishio", "Mati", "Kuota —"))
-        assertEquals("Tanpa proxy · Kuota —",
+        assertEquals("Jalur internet: langsung · Kuota —",
             cardExitQuotaLine(null, "Mati", "Kuota —", noProxy = true))
         assertEquals("Video bisa", unlockCardLabel("bisa"))
         assertEquals(null, unlockCardLabel("perlu-login"))
@@ -428,9 +428,9 @@ class RulesTest {
         assertEquals(8, slotCacheMax("99", 9, 16.0)) // clamp ke max baru
         assertEquals(1, slotCacheMax("0", 9))
         assertEquals(3, slotCacheMax("abc", 9))
-        assertEquals("1 Hidup · 5 Ditangguhkan · paling ringan", slotCacheLabel(1, 6))
-        assertEquals("3 Hidup · 6 Ditangguhkan", slotCacheLabel(3, 9))
-        assertEquals("9 Hidup · 0 Ditangguhkan · semua", slotCacheLabel(9, 9))
+        assertEquals("1 siap tanpa muat ulang · 5 dimuat lagi saat dibuka · paling ringan", slotCacheLabel(1, 6))
+        assertEquals("3 siap tanpa muat ulang · 6 dimuat lagi saat dibuka", slotCacheLabel(3, 9))
+        assertEquals("9 siap tanpa muat ulang · 0 dimuat lagi saat dibuka · semua", slotCacheLabel(9, 9))
         assertTrue(slotCacheDesc(1, 9).contains("Paling ringan"))
         assertTrue(slotCacheDesc(3, 9).contains("default"))
         assertTrue(slotCacheDesc(9, 9).contains("OOM"))
@@ -473,7 +473,8 @@ class RulesTest {
         // Profil WebView: cache default + mixed never selalu; proxy =
         // WebRTC mati, tanpa proxy = safe browsing.
         assertTrue(webViewPerfProfile(true).containsAll(listOf(
-            "cache-load-default", "mixed-content-never", "webrtc-off")))
+            "cache-load-default", "mixed-content-never", "webrtc-off",
+            "renderer-important-not-waived")))
         assertTrue(webViewPerfProfile(false).contains("safe-browsing"))
         assertFalse(webViewPerfProfile(true).contains("safe-browsing"))
     }
@@ -531,12 +532,12 @@ class RulesTest {
         // Undo jujur cap saja + jendela 10 dtk.
         assertEquals(10_000L, UNDO_WINDOW_MS)
         assertTrue(undoHonestLabel(3).contains("cap ke 3"))
-        assertTrue(undoHonestLabel(3).contains("tidak hidup lagi otomatis"))
-        assertTrue(cacheExplainOneLine().contains("cuma akun aktif"))
+        assertTrue(undoHonestLabel(3).contains("tidak siap lagi otomatis"))
+        assertTrue(cacheExplainOneLine().contains("tanpa refresh"))
         assertFalse(cacheExplainOneLine().contains("WebView"))
-        assertEquals("3 akun Hidup", sliderValueLabel(3))
+        assertEquals("3 akun siap tanpa muat ulang", sliderValueLabel(3))
         // State data kartu tenang + kosong filter + simbol grayscale.
-        assertTrue(cardDataStateLabel(null, "Hidup", false, false).contains("exit"))
+        assertTrue(cardDataStateLabel(null, "Hidup", false, false).contains("jalur internet"))
         assertTrue(cardDataStateLabel("JP", "Mati", true, false).contains("terakhir"))
         assertTrue(cardDataStateLabel("JP", "Hidup", false, false).contains("kuota"))
         assertTrue(cardDataStateLabel("JP", "Hidup", true, true).contains("error"))
@@ -568,9 +569,9 @@ class RulesTest {
             slotSuspendOrder(listOf("a", "b", "c"), "c", setOf("a", "b"), 2))
         assertEquals(listOf("a"),
             slotEvictIds(listOf("a", "b", "c"), "c", setOf("a", "b"), 2))
-        assertEquals("Hidup", cacheStateLabel(true))
-        assertEquals("Ditangguhkan", cacheStateLabel(false))
-        assertTrue(cacheSummaryLabel(2, 6, 1, 3).contains("4 Ditangguhkan"))
+        assertEquals("Siap", cacheStateLabel(true))
+        assertEquals("Muat ulang halaman", cacheStateLabel(false))
+        assertEquals("2 dari 6 akun siap tanpa muat ulang", cacheSummaryLabel(2, 6, 1, 3))
         // Disk cache murni saja, storage sesi ditolak.
         assertTrue(diskCachePathSafe("/data/app_webview_acc_x/Default/Cache/a"))
         assertTrue(diskCachePathSafe("/data/x/Code Cache/js/a"))
@@ -1659,5 +1660,354 @@ class RulesTest {
         assertTrue(downloadCancelEnabled("mengunduh-ulang"))
         assertTrue(!downloadCancelEnabled("membatalkan"))
         assertTrue(!downloadCancelEnabled(""))
+    }
+    @Test fun v070010CacheAgresifNotifExit() {
+        // Slider menang: 6 akun slider 6 tetap 6, jepit akun nyata.
+        assertEquals(6, aggressiveCacheMax(6, 6))
+        assertEquals(6, aggressiveCacheMax(9, 6))
+        assertEquals(1, aggressiveCacheMax(0, 6))
+        assertEquals(24, aggressiveCacheMax(30, 30))
+        // Trim bertahap: UI_HIDDEN/BACKGROUND/RUNNING tidak
+        // evict, MODERATE separuh, COMPLETE sisa 1 (aktif).
+        for (level in listOf(5, 10, 15, 20, 40))
+            assertEquals(6, trimEvictTarget(level, 6))
+        assertEquals(3, trimEvictTarget(60, 6))
+        assertEquals(1, trimEvictTarget(60, 1))
+        assertEquals(1, trimEvictTarget(80, 6))
+        assertEquals(0, trimEvictTarget(80, 0))
+        assertEquals(0, trimEvictTarget(60, 0))
+        // Slot finish hanya RUNNING_CRITICAL latar bebas.
+        assertTrue(slotTrimShouldFinish(15, false, false, false))
+        assertFalse(slotTrimShouldFinish(20, false, false, false))
+        assertFalse(slotTrimShouldFinish(15, true, false, false))
+        assertFalse(slotTrimShouldFinish(15, false, true, false))
+        assertFalse(slotTrimShouldFinish(15, false, false, true))
+        // Assignment pulih hanya proses hidup + akun valid.
+        assertEquals(mapOf(0 to "a", 2 to "c"),
+            reconcileSlotAssignments(
+                mapOf(0 to "a", 1 to "b", 2 to "c", 3 to "x"),
+                setOf(0, 2, 3), setOf("a", "b", "c")))
+        // Notif selesai: latar + sibuk>=8dtk + sekali per siklus.
+        assertTrue(doneNotifyDecision("working", "idle",
+            false, true, true, 8_000, false))
+        assertTrue(doneNotifyDecision("waiting_for_subagents",
+            "milestone_level_up", false, true, true, 60_000, false))
+        assertFalse(doneNotifyDecision("working", "idle",
+            true, true, true, 60_000, false))
+        assertFalse(doneNotifyDecision("working", "idle",
+            false, true, true, 7_999, false))
+        assertFalse(doneNotifyDecision("working", "idle",
+            false, false, true, 60_000, false))
+        assertFalse(doneNotifyDecision("working", "idle",
+            false, true, false, 60_000, false))
+        assertFalse(doneNotifyDecision("working", "idle",
+            false, true, true, 60_000, true))
+        assertFalse(doneNotifyDecision("idle", "idle",
+            false, true, true, 60_000, false))
+        assertTrue(avatarBusyState("waiting_for_subagents"))
+        assertFalse(avatarBusyState("idle"))
+        assertEquals(doneNotifyId("muse2"), doneNotifyId("muse2"))
+        // Cache exit TTL 15 menit + hash sama persis.
+        assertTrue(exitCacheValid(1_000, 1_000 + EXIT_CACHE_TTL_MS,
+            "abc", "abc", 1_000, 1_000 + EXIT_CACHE_TTL_MS))
+        assertFalse(exitCacheValid(1_000,
+            1_001 + EXIT_CACHE_TTL_MS, "abc", "abc"))
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "def"))
+        assertFalse(exitCacheValid(0, 2_000, "abc", "abc"))
+        assertTrue(exitCacheAgeLabel(5 * 60_000)
+            .contains("5 mnt lalu"))
+        // Monotonik: jam dinding mundur / elapsed lewat TTL /
+        // reboot (elapsed reset) = cache hangus.
+        assertFalse(exitCacheValid(10_000, 5_000, "abc", "abc",
+            1_000, 2_000))
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "abc",
+            1_000, 1_000 + EXIT_CACHE_TTL_MS + 1))
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "abc",
+            500_000, 1_000))
+        assertTrue(exitCacheValid(1_000, 2_000, "abc", "abc",
+            1_000, 2_000))
+    }
+    @Test fun v070010Loop1() {
+        // Reconcile idempoten, duplikat akun menang slot rendah,
+        // assignment terhapus tidak bangkit.
+        val saved = mapOf(2 to "a", 0 to "a", 1 to "b", 3 to "x")
+        val once = reconcileSlotAssignments(saved,
+            setOf(0, 1, 2, 3), setOf("a", "b"))
+        assertEquals(mapOf(0 to "a", 1 to "b"), once)
+        assertEquals(once, reconcileSlotAssignments(once,
+            setOf(0, 1, 2, 3), setOf("a", "b")))
+        assertTrue(reconcileSlotAssignments(once,
+            setOf(0, 1), emptySet()).isEmpty())
+        assertTrue(reconcileSlotAssignments(emptyMap(),
+            setOf(0), setOf("a")).isEmpty())
+        // Slider 1 / edge 0-1 akun.
+        assertEquals(1, aggressiveCacheMax(1, 6))
+        assertEquals(1, aggressiveCacheMax(6, 1))
+        assertEquals(1, aggressiveCacheMax(6, 0))
+        // Notif anti beruntun + flap pendek tidak lolos.
+        assertTrue(notifyCooldownOk(0, 1_000))
+        assertFalse(notifyCooldownOk(1_000, 30_000))
+        assertTrue(notifyCooldownOk(1_000, 61_000))
+        assertFalse(doneNotifyDecision("working",
+            "milestone_level_up", false, true, true, 3_000, false))
+        // Baris sebab gagal home + chip cakupan.
+        assertEquals("⚠ muse2 · jalur internet gagal, muse3 · sesi berakhir",
+            homeFailLine(listOf("muse1", "muse2", "muse3"),
+                listOf("Hidup", "Hidup", "Mati"),
+                listOf("JP", "proxy gagal", "JP")))
+        assertEquals(null, homeFailLine(listOf("muse1"),
+            listOf("Hidup"), listOf("JP")))
+        assertEquals("Siap tanpa muat ulang: 5/6 akun",
+            cacheChipLabel(5, 6))
+        assertEquals("Kuota semua akun: belum terbaca",
+            quotaChipLabel(null, null, null))
+        assertEquals("Kuota terendah muse0 81% · 5m lalu",
+            quotaChipLabel("muse0", 81, "5m lalu"))
+        assertTrue(addAccountDirty("x", ""))
+        assertFalse(addAccountDirty("", "  "))
+    }
+
+    @Test fun v070010Loop2BahasaNotifExitCache() {
+        // Bahasa hasil seragam + edge 0 akun tanpa angka palsu.
+        assertEquals("Belum ada akun", cacheChipLabel(0, 0))
+        assertEquals(0, recommendedCacheMax(0, 8.0))
+        assertEquals(1, recommendedCacheMax(6, 2.0))
+        assertTrue(recommendedCacheMax(6, 16.0) in 1..6)
+        assertEquals(24, aggressiveCacheMax(30, 24))
+        // HTTP bahasa manusia, bukan kode mentah saja.
+        assertTrue(humanHttpLabel(403).contains("menolak"))
+        assertTrue(humanHttpLabel(503).contains("Server"))
+        // Marker v2 terikat slot+akun+generasi+PID.
+        val marker = rendererMarkerText(2, "muse2", 3, 123, 999)
+        assertTrue(rendererMarkerAlive(marker, 2, "muse2", 3, 123))
+        assertFalse(rendererMarkerAlive(marker, 2, "muse2", 4, 123))
+        assertFalse(rendererMarkerAlive(marker, 3, "muse2", 3, 123))
+        assertFalse(rendererMarkerAlive(marker, 2, "muse3", 3, 123))
+        assertFalse(rendererMarkerAlive(marker, 2, "muse2", 3, 456))
+        assertFalse(rendererMarkerAlive(marker, 2, "muse2", 3, null))
+        assertFalse(rendererMarkerAlive("123|999", 2, "muse2", 3, 123))
+        // Cooldown persisten: restart (elapsed reset) tetap tahan,
+        // jam mundur tidak membuka spam.
+        assertFalse(notifyCooldownOkPersisted(100_000, 50_000,
+            130_000, 5_000))
+        assertTrue(notifyCooldownOkPersisted(100_000, 50_000,
+            161_000, 5_000))
+        assertFalse(notifyCooldownOkPersisted(100_000, 50_000,
+            90_000, 200_000))
+        // Exit-cache konteks: jaringan/versi ganti = hangus.
+        assertTrue(exitCacheContextOk("net1", "net1", 32, 32))
+        assertFalse(exitCacheContextOk("net1", "net2", 32, 32))
+        assertFalse(exitCacheContextOk("net1", "net1", 31, 32))
+        assertFalse(exitCacheContextOk("", "", 32, 32))
+        // Perilaku state: trim jumlah + urutan LRU korban tertua,
+        // baris gagal hilang sesudah pulih.
+        assertEquals(3, trimEvictTarget(60, 6))
+        assertEquals(listOf("a", "b"),
+            slotSuspendOrder(listOf("a", "b", "c", "d"), "d",
+                emptySet(), 2))
+        assertEquals(null, homeFailLine(listOf("muse2"),
+            listOf("Hidup"), listOf("JP / Tokyo")))
+    }
+
+    @Test fun v070010Loop3() {
+        // Edge 25 akun: LRU korban tertua, cap proses 24.
+        val ids25 = (0 until 25).map { "a$it" }
+        assertEquals(listOf("a0"),
+            slotEvictIdsProtected(ids25, "a24", emptySet(), 24))
+        assertEquals(24, aggressiveCacheMax(25, 25))
+        assertEquals(1, aggressiveCacheMax(-5L, 6))
+        assertEquals(6, aggressiveCacheMax(Long.MAX_VALUE, 6))
+        assertEquals(1, aggressiveCacheMax(Long.MIN_VALUE, 6))
+        // Protected mutlak: call/upload/draf semua terlindungi =
+        // trim berhenti, tidak ada korban paksa.
+        assertTrue(slotEvictIdsProtected(listOf("a", "b", "c"), "c",
+            setOf("a", "b"), 1).isEmpty())
+        assertEquals(listOf("a"), slotEvictIdsProtected(
+            listOf("a", "b", "c"), "c", setOf("b"), 2))
+        // Hysteresis trim beruntun, COMPLETE selalu jalan.
+        assertFalse(trimEvictAllowed(60, 10_000, 30_000))
+        assertTrue(trimEvictAllowed(60, 10_000, 70_000))
+        assertTrue(trimEvictAllowed(80, 10_000, 11_000))
+        // Hash length-prefix: tabrakan delimiter lama hilang.
+        assertFalse(lengthPrefixed(listOf("a|b", "c")) ==
+            lengthPrefixed(listOf("a", "b|c")))
+        // Pending open batal: akun hilang/generasi beda/kedaluwarsa.
+        assertTrue(pendingOpenStillValid(true, true, false))
+        assertFalse(pendingOpenStillValid(false, true, false))
+        assertFalse(pendingOpenStillValid(true, false, false))
+        assertFalse(pendingOpenStillValid(true, true, true))
+        // Rute exit cadangan tidak pakai label rute utama.
+        assertTrue(exitCacheRouteOk("cadangan", "cadangan"))
+        assertFalse(exitCacheRouteOk("utama", "cadangan"))
+        assertFalse(exitCacheRouteOk("", "utama"))
+        // Notif tag unik per akun + aksi unduhan validasi milik.
+        assertFalse(doneNotifyTag("a") == doneNotifyTag("b"))
+        assertTrue(downloadActionValid("a", "a", 7, 7, 2, 2))
+        assertFalse(downloadActionValid("b", "a", 7, 7, 2, 2))
+        assertFalse(downloadActionValid("a", "a", 8, 7, 2, 2))
+        assertFalse(downloadActionValid("a", "a", 7, 7, 1, 2))
+        // Watcher berhenti probe gagal/tanpa perubahan beruntun.
+        assertFalse(busyWatchShouldStop(3, 39))
+        assertTrue(busyWatchShouldStop(4, 0))
+        assertTrue(busyWatchShouldStop(0, 40))
+        // Siklus persisten parse + cooldown jam lompat/reboot.
+        assertEquals(listOf(123L, 456L, 789L),
+            busyCycleParse("123|456|789"))
+        assertEquals(null, busyCycleParse("rusak"))
+        assertEquals(null, busyCycleParse(null))
+        assertFalse(notifyCooldownOkPersisted(100_000, 90_000,
+            100_000 + 3_600_000, 95_000))
+        // Label kartu: jalur + terverifikasi kapan, Keluar beda
+        // Belum dicek.
+        assertTrue(cardExitQuotaLine("JP Tokyo", "Hidup", "Kuota 81%",
+            verifiedAt = "10:59").contains("terverifikasi 10:59"))
+        assertEquals("Keluar", statusLabel("Mati"))
+        assertEquals("Belum dicek", statusLabel(null))
+    }
+
+    @Test fun v070010Loop4() {
+        // Marker korup/kosong/terpotong = tidak hidup, tidak crash.
+        for (bad in listOf(null, "", "  ", "v3", "v3x:y", "v2|1|a",
+                "v9|1|a|0|5|9", "sampah")) {
+            assertFalse(rendererMarkerAlive(bad, 1, "a", 0, 5,
+                "tok", 1_000))
+            assertEquals(null, rendererMarkerPid(bad))
+        }
+        // Marker v3 token proses: PID sama token beda (PID reuse)
+        // ditolak, token sama lolos, elapsed masa depan (reboot)
+        // ditolak, akun berisi pemisah tidak menggeser field.
+        val m3 = rendererMarkerText(2, "a|b:c", 3, 123, 900, "tok1")
+        assertTrue(rendererMarkerAlive(m3, 2, "a|b:c", 3, 123,
+            "tok1", 1_000))
+        assertFalse(rendererMarkerAlive(m3, 2, "a|b:c", 3, 123,
+            "tok2", 1_000))
+        assertFalse(rendererMarkerAlive(m3, 2, "a|b:c", 3, 123,
+            "tok1", 800))
+        assertEquals(123, rendererMarkerPid(m3))
+        // Marker v2 lama tetap dibaca, elapsed masa depan ditolak.
+        val m2 = "v2|2|muse2|3|123|900"
+        assertTrue(rendererMarkerAlive(m2, 2, "muse2", 3, 123,
+            "tokApaPun", 1_000))
+        assertFalse(rendererMarkerAlive(m2, 2, "muse2", 3, 123,
+            null, 800))
+        // Token dari /proc stat: comm berisi spasi+kurung.
+        val stat = "123 (slot (x) y) S " +
+            (4..21).joinToString(" ") { "0" } + " 424242 0 0"
+        assertEquals("424242", processTokenFromStat(stat))
+        assertEquals(null, processTokenFromStat(null))
+        assertEquals(null, processTokenFromStat("rusak"))
+        assertEquals(null, processTokenFromStat("1 (x) S 0 0"))
+        // Hash length-prefix: field kosong beda field hilang,
+        // pemisah di field tidak tabrakan di semua kunci gabungan.
+        assertFalse(lengthPrefixed(listOf("a", "")) ==
+            lengthPrefixed(listOf("a")))
+        assertFalse(lengthPrefixed(listOf("", "")) ==
+            lengthPrefixed(listOf("")))
+        assertEquals(listOf("a|b", "", "c"),
+            parseLengthPrefixed(lengthPrefixed(
+                listOf("a|b", "", "c"))))
+        assertEquals(null, parseLengthPrefixed("3:ab"))
+        assertEquals(null, parseLengthPrefixed("x:abc"))
+        assertFalse(routingKey("a|b", "c", "h", 1) ==
+            routingKey("a", "b|c", "h", 1))
+        assertFalse(retryDedupeKey("a|b", "c", 1) ==
+            retryDedupeKey("a", "b|c", 1))
+        assertFalse(notifyCooldownKey("a|b", "c") ==
+            notifyCooldownKey("a", "b|c"))
+        assertFalse(identityKeyForLog("a", "s|x") ==
+            identityKeyForLog("x|a", "s"))
+        // Protected melebihi cap: tidak ada korban paksa, jumlah
+        // protected tidak dibatasi; umur marker dibatasi.
+        val ids = (0 until 24).map { "a$it" }
+        assertTrue(slotEvictIdsProtected(ids, "a23",
+            ids.toSet(), 1).isEmpty())
+        assertTrue(slotEvictIdsProtected(ids, "a23",
+            ids.toSet(), 0).isEmpty())
+        assertTrue(protectedMarkerFresh("busy", 1_000,
+            1_000 + PROTECTED_BUSY_MAX_AGE_MS))
+        assertFalse(protectedMarkerFresh("busy", 1_000,
+            1_001 + PROTECTED_BUSY_MAX_AGE_MS))
+        assertFalse(protectedMarkerFresh("busy", 0, 1_000))
+        assertTrue(protectedMarkerFresh("draft", 1_000,
+            1_000 + PROTECTED_DRAFT_MAX_AGE_MS))
+        assertFalse(protectedMarkerFresh("draft", 1_000,
+            1_001 + PROTECTED_DRAFT_MAX_AGE_MS))
+        assertFalse(protectedMarkerFresh("pin", 1_000, 1_000))
+        // Hysteresis ambang tepat: trim 60 dtk, cooldown 60 dtk.
+        assertFalse(trimEvictAllowed(60, 10_000, 69_999))
+        assertTrue(trimEvictAllowed(60, 10_000, 70_000))
+        assertFalse(notifyCooldownOk(1_000, 60_999))
+        assertTrue(notifyCooldownOk(1_000, 61_000))
+        // Rute utama<->cadangan bolak-balik: hanya rute sama
+        // persis yang memakai cache/label rute itu.
+        assertTrue(exitCacheRouteOk("utama", "utama"))
+        assertFalse(exitCacheRouteOk("utama", "cadangan"))
+        assertFalse(exitCacheRouteOk("cadangan", "utama"))
+        assertFalse(exitCacheRouteOk("", ""))
+        assertFalse(exitCacheRouteOk("cadangan", ""))
+        // Cooldown reboot: elapsed reset, wall yang menentukan;
+        // ambang tepat 60 dtk, jam mundur tetap tertahan.
+        assertFalse(notifyCooldownOkPersisted(100_000, 900_000,
+            159_999, 1_000))
+        assertTrue(notifyCooldownOkPersisted(100_000, 900_000,
+            160_000, 1_000))
+        assertFalse(notifyCooldownOkPersisted(100_000, 900_000,
+            99_999, 1_000))
+        // Siklus sibuk format baru length-prefix + lama terbaca.
+        assertEquals(listOf(7L, 8L, 9L),
+            busyCycleParse(busyCycleText(7, 8, 9)))
+        assertEquals(listOf(7L, 8L, 9L), busyCycleParse("7|8|9"))
+        assertEquals(null, busyCycleParse(""))
+        assertEquals(null, busyCycleParse("0|8|9"))
+        // doneNotifyId tabrakan nyata (muse44 vs muse16900):
+        // pasangan (tag,id) tetap unik per akun.
+        assertEquals(doneNotifyId("muse44"),
+            doneNotifyId("muse16900"))
+        assertFalse(doneNotifyTag("muse44") ==
+            doneNotifyTag("muse16900"))
+        assertFalse(downloadNotifyTag("a|1", 2) ==
+            downloadNotifyTag("a", 12))
+        // exitCacheValid elapsed hilang/<=0 = hangus walau wall
+        // segar + hash sama (format lama verifikasi ulang).
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "abc"))
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "abc",
+            0, 2_000))
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "abc",
+            1_000, 0))
+        assertFalse(exitCacheValid(1_000, 2_000, "abc", "abc",
+            -5, 2_000))
+        assertTrue(exitCacheValid(1_000, 2_000, "abc", "abc",
+            1_000, 1_000 + EXIT_CACHE_TTL_MS))
+        // Jitter deterministik + rentang 0..10,1% TTL, beda
+        // jenis beda titik; refresh terlihat selalu <= latar.
+        for (kind in listOf("exit", "avatar", "quota")) {
+            val ttl = cacheTtlMs(kind)
+            for (i in 0 until 24) {
+                val j = ttlJitterMs(kind, "akun$i")
+                assertEquals(j, ttlJitterMs(kind, "akun$i"))
+                assertTrue(j in 0..(ttl / 10 + ttl / 1000))
+                val vis = refreshDelayMs(kind, "akun$i", true)
+                val hid = refreshDelayMs(kind, "akun$i", false)
+                assertTrue(vis in 0..(ttl / 100 + ttl / 10_000))
+                assertTrue(hid in (ttl / 10)..(ttl / 5 + ttl / 1000))
+                assertTrue(vis < hid)
+            }
+        }
+        assertTrue((0 until 24).map {
+            ttlJitterMs("exit", "akun$it") }.distinct().size > 12)
+        // Reconcile nol tulis: isi sama = tidak perlu tulis.
+        assertFalse(assignmentPersistNeeded("{\"0\":\"a\"}",
+            "{\"0\":\"a\"}"))
+        assertTrue(assignmentPersistNeeded(null, "{}"))
+        assertTrue(assignmentPersistNeeded("{}", "{\"0\":\"a\"}"))
+        // Cap RAM avatar: byte + entri terpisah dari disk,
+        // overflow ukuran bitmap tidak membungkus negatif.
+        assertEquals(Int.MAX_VALUE, bitmapBytes(100_000, 100_000))
+        assertFalse(avatarCacheFits(Int.MAX_VALUE, 4))
+        assertTrue(avatarCacheEntryAllowed(
+            AVATAR_DECODE_MAX_ENTRIES - 1))
+        assertFalse(avatarCacheEntryAllowed(
+            AVATAR_DECODE_MAX_ENTRIES))
+        assertFalse(avatarCacheEntryAllowed(-1))
     }
 }

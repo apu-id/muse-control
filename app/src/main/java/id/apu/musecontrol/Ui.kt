@@ -275,7 +275,7 @@ fun accountInitials(label: String): String {
         Avatars.noteVisible(accountId, onScreen, foreground)
         onDispose { Avatars.noteVisible(accountId, false, false) }
     }
-    Box(Modifier.size(size).semantics { contentDescription = "Avatar $label, status ${statusLabel(status)}" }, contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).semantics { contentDescription = "Avatar $label, status ${plainStatusLabel(status)}" }, contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         val screenH = with(density) {
             LocalConfiguration.current.screenHeightDp.dp.toPx() }
@@ -347,6 +347,92 @@ fun accountInitials(label: String): String {
             }
         }
     }
+}
+
+/** Loop4 bahasa awam kartu: status nyata saja, istilah internal
+ *  (state avatar/proxy/cache/dll) tidak tampil UI/TalkBack.
+ *  Label murni di Rules.kt tidak diubah; pemetaan di titik tampil. */
+fun plainStatusLabel(status: String?): String = when (status) {
+    "Hidup" -> "tersambung"
+    "Mati" -> "belum tersambung"
+    "Captcha" -> "perlu verifikasi"
+    else -> "belum dicek"
+}
+fun plainAvatarStateLabel(state: String?): String? = when (state) {
+    "working" -> "sedang bekerja"
+    "making_something", "making" -> "sedang membuat"
+    "waiting_for_subagents", "waiting" -> "menunggu giliran"
+    "connecting" -> "sedang menyambung"
+    "waking" -> "sedang bangun"
+    "milestone_level_up", "milestone" -> "baru naik tingkat"
+    else -> null // idle/tidak diketahui: tanpa label
+}
+fun plainExitLabel(exit: String?, noProxy: Boolean): String = when {
+    noProxy -> "langsung lewat internet biasa"
+    exit.isNullOrBlank() || exit == "belum dicek" ->
+        "jalur keluar belum dicek"
+    exit == "proxy gagal" -> "jalur keluar gagal"
+    exit == "diblokir" -> "jalur keluar ditahan"
+    else -> plainUiText(exit)
+}
+/** Saring istilah internal dari teks sistem dinamis sebelum tampil/
+ *  TalkBack. Log internal tidak lewat sini dan tidak diubah. */
+fun plainUiText(text: String): String {
+    var out = text
+    val phrases = listOf(
+        "Jalur internet: proxy gagal" to "Jalur keluar gagal",
+        "Jalur internet: diblokir" to "Jalur keluar ditahan",
+        "proxy gagal" to "jalur keluar gagal",
+        "Proxy gagal" to "Jalur keluar gagal",
+        "tanpa proxy" to "tanpa jalur khusus",
+        "Tanpa proxy" to "Tanpa jalur khusus",
+        "Jalur internet belum dicek" to "Jalur keluar belum dicek",
+        "jalur internet belum dicek" to "jalur keluar belum dicek",
+        "Jalur internet:" to "Jalur keluar:",
+        "jalur internet" to "jalur keluar",
+        "Jalur internet" to "Jalur keluar",
+        "Kuota semua akun: belum terbaca" to
+            "Sisa pemakaian semua akun: belum terbaca",
+        "kuota belum terbaca" to "sisa pemakaian belum terbaca",
+        "Kuota belum terbaca" to "Sisa pemakaian belum terbaca",
+        "kuota sisa" to "sisa pemakaian",
+        "Kuota terendah" to "Sisa pemakaian terendah",
+        "Kuota terpakai" to "Pemakaian",
+        "status Online" to "status tersambung",
+        "status Keluar" to "status belum tersambung",
+        "ada error" to "ada masalah",
+        "cache-hit" to "sudah tersimpan",
+        "lewat TTL" to "sudah lama",
+        "tokenLen=" to "panjang kunci ",
+        "loginLen=" to "panjang kunci masuk ",
+        "di slot ini" to "untuk akun ini",
+        "per slot" to "per akun",
+        "working" to "sedang bekerja",
+        "making" to "sedang membuat",
+        "waiting" to "menunggu giliran",
+        "milestone" to "baru naik tingkat",
+        "idle" to "tidak bekerja",
+        "PROXY" to "JALUR KHUSUS",
+        "Proxy" to "Jalur khusus",
+        "proxy" to "jalur khusus",
+        "Cache" to "Tersimpan",
+        "cache" to "tersimpan",
+        "Renderer" to "Halaman",
+        "renderer" to "halaman",
+        "Dispatch" to "Pengiriman",
+        "dispatch" to "pengiriman",
+        "Permit" to "Giliran",
+        "permit" to "giliran",
+        "Aging" to "Urutan tunggu",
+        "aging" to "urutan tunggu",
+        "Generasi" to "Sesi",
+        "generasi" to "sesi",
+        "TTL" to "batas segar",
+        "slot" to "akun",
+    )
+    for ((from, to) in phrases) out = out.replace(from, to)
+    out = out.replace(Regex("Kuota (?=\\d)"), "Sisa pemakaian ")
+    return out
 }
 
 /** Hides the password part of a proxy URL while typing. Keeps the text length. */
