@@ -344,7 +344,7 @@ fun logMatches(line: LogLine, level: String, category: String,
 val LOG_CATEGORIES = listOf("Semua", "slot", "proxy", "avatar", "quota",
     "unlock", "halaman", "sesi")
 
-/** Cache WebView hidup: slider langkah 1, default 3, max dinamis =
+/** Cache WebView hidup: slider langkah 1, default 6, max dinamis =
  *  jumlah akun terdaftar (minimal 6, ikut nambah kalau akun ditambah).
  *  Proses slot tersedia SLOT_PROCESS_MAX; nilai di atas itu efektif
  *  dijepit ke jumlah proses. Isolasi cookie/data directory per akun
@@ -352,7 +352,7 @@ val LOG_CATEGORIES = listOf("Semua", "slot", "proxy", "avatar", "quota",
 const val SLOT_CACHE_MIN = 1
 const val SLOT_CACHE_MIN_MAX = 6
 const val SLOT_PROCESS_MAX = 24
-const val SLOT_CACHE_DEFAULT = 3
+const val SLOT_CACHE_DEFAULT = 6
 fun slotCacheSliderMax(accountCount: Int): Int =
     maxOf(SLOT_CACHE_MIN_MAX, accountCount)
 /** Cap RAM perangkat: WebView Muse berat, slider tidak boleh janji
@@ -2132,20 +2132,33 @@ fun aggressiveCacheMax(stored: Long, accountCount: Int): Int {
 /** Level trim Android tidak monoton lintas kategori:
  *  UI_HIDDEN=20/BACKGROUND=40/MODERATE=60 bukan memori rendah.
  *  Hanya COMPLETE=80 yang menurunkan cache ke 1 akun. */
-fun trimEvictTarget(level: Int, aliveCount: Int): Int {
+fun trimEvictTarget(level: Int, aliveCount: Int,
+                    sliderMax: Int = 0): Int {
     val n = aliveCount.coerceAtLeast(0)
-    return when (level) {
-        80 -> minOf(1, n)               // COMPLETE: sisa akun aktif
-        60 -> (n + 1) / 2               // MODERATE: separuh tertua pergi
-        else -> n                       // UI_HIDDEN/BACKGROUND/RUNNING_*
+    val base = when (level) {
+        80 -> minOf(1, n)
+        60 -> (n + 1) / 2
+        else -> n
     }
+    // Trim hormati slider user: tidak mengusir di bawah
+    // pilihan slider (maks jumlah hidup).
+    return maxOf(base, minOf(n, sliderMax.coerceAtLeast(0)))
 }
+/** Logout hanya path persis /logout|/signout|/sign-out
+ *  (segmen utuh), bukan substring di query/chat. */
+fun isLogoutPath(url: String): Boolean {
+    val path = url.substringBefore('?').substringBefore('#')
+        .substringAfter("://", path0(url)).substringAfter('/', "")
+    return path.split('/').any {
+        it.lowercase() in setOf("logout", "signout", "sign-out") }
+}
+private fun path0(url: String): String = url
 /** Slot mengusir diri hanya RUNNING_CRITICAL=15 di latar,
  *  tidak saat cek video / watch notifikasi sibuk jalan. */
 fun slotTrimShouldFinish(level: Int, resumed: Boolean,
                          unlockRunning: Boolean,
                          busyWatch: Boolean): Boolean =
-    !resumed && level == 15 && !unlockRunning && !busyWatch
+    false // trim15 tidak lagi finish slot (sesi/refresh)
 /** Pulihkan assignment slot sesudah proses utama restart:
  *  hanya slot yang prosesnya masih hidup + akunnya masih ada. */
 fun reconcileSlotAssignments(saved: Map<Int, String>,

@@ -104,7 +104,8 @@ class Slot22 : SlotActivity()
 class Slot23 : SlotActivity()
 
 open class SlotActivity : Activity() {
-    companion object { @Volatile var suffixAccountId = "" }
+    companion object { @Volatile var suffixAccountId = ""
+        private val downloadSlots = Semaphore(2) }
     private var web: WebView? = null
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
@@ -208,7 +209,6 @@ open class SlotActivity : Activity() {
             }
         }
     }
-    companion object { private val downloadSlots = Semaphore(2) }
 
     private var lastApproveSkipLogAt = 0L
     private var lastApproveSkipReason = ""
@@ -1191,10 +1191,12 @@ open class SlotActivity : Activity() {
             handler.postDelayed({
                 if (swCleanupGen == gen && swCleanupPending &&
                         swCleanupGate(true, false, true) == "kunci") {
-                    status.text = sessionNotReadyLabel(accountLabel)
-                    status.contentDescription = status.text
+                    // Timeout fail-open: pending dibersihkan,
+                    // sesi tidak terkunci selamanya.
+                    swCleanupPending = false
+                    sessionCookiePending = false
                     AppLog.add(applicationContext, "WARN", "sesi",
-                        accountId, "cleanup sesi belum terverifikasi: $event")
+                        accountId, "cleanup sesi timeout, fail-open: $event")
                 } }, 8_000)
             val js = "(async()=>{try{" +
                 "if(navigator.serviceWorker){const rs=await " +
@@ -1324,6 +1326,11 @@ open class SlotActivity : Activity() {
     // The site changes pages without reloading, so check repeatedly while visible.
     private val watch = object : Runnable {
         override fun run() {
+            // Evict minta flush dulu sebelum proses dimatikan.
+            runCatching { val f = File(filesDir, "flush_request_$accountId")
+                if (f.exists()) { f.delete()
+                    CookieManager.getInstance().flush()
+                    web?.let { saveWebState(it) } } }
             val w = web ?: return
             if (w.progress == 100) checkStatus(w)
             handler.postDelayed(this, 5000)
@@ -3200,11 +3207,12 @@ open class SlotActivity : Activity() {
         handler.removeCallbacks(unlockPoll)
         if (unlockPhase != 0) unlockFinish("proxy-gagal")
         hideLoading()
-        web?.let { it.stopLoading(); it.destroy() }
-        webWrap?.let { root.removeView(it) }
-        webWrap = null; loadingOverlay = null; loadingText = null; loadingActions = null
-        loadingRetry = null; loadingLogin = null; loadingCancel = null; loadingDefer = null
-        web = null
+        // blockExit TIDAK destroy WebView: sesi/halaman tetap,
+        // cuma disembunyikan + loading berhenti. Retry connect
+        // pakai WebView yang sama, tanpa login/refresh ulang.
+        web?.let { captureDraft(it); saveWebState(it); it.stopLoading() }
+        CookieManager.getInstance().flush()
+        webWrap?.visibility = android.view.View.GONE
         runCatching { exitCacheFile(accountId).delete() }
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
         Events.add(this, accountId, "exit", "diblokir")
@@ -3659,10 +3667,13 @@ open class SlotActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 // Logout/ganti exit: instance WebView lama dihancurkan,
                 // jangan tampilkan sesi/akun lama berkedip.
-                if (url.contains("logout", true) || url.contains("signout", true)) {
+                if (isLogoutPath(url)) {
+                    // Path logout persis saja: log + report Mati,
+                    // TANPA invalidate cookie/WebStorage/destroy
+                    // (substring false-positive dulu menghapus sesi).
                     AppLog.add(applicationContext, "INFO", "sesi", accountId,
-                        "logout terdeteksi, WebView instance dihancurkan")
-                    invalidateIdentityCache("logout")
+                        "logout path persis terdeteksi")
+                    CookieManager.getInstance().flush()
                     report("Mati")
                     // Polling berhenti, tapi batas waktu cleanup
                     // sesi tetap hidup; WebView disembunyikan
@@ -3674,15 +3685,7 @@ open class SlotActivity : Activity() {
                     handler.removeCallbacks(avatarRetry)
                     handler.removeCallbacks(unlockPoll)
                     stopBusyWatch(false)
-                    view.stopLoading()
-                    webWrap?.visibility = android.view.View.GONE
-                    handler.postDelayed({
-                        if (web === view) {
-                            runCatching { view.destroy() }
-                            web = null } }, 8_500)
-                    status.text = if (swCleanupPending)
-                        sessionPreparingLabel(accountLabel)
-                    else "$accountLabel | Logout, buka lagi dari daftar"
+                    status.text = "$accountLabel | Logout, buka lagi dari daftar"
                     status.contentDescription = status.text
                     return
                 }

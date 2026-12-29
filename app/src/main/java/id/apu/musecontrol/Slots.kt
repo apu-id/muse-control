@@ -191,6 +191,19 @@ object Slots {
             clean = true
         }
     }
+    private fun aliveSlotProcesses(context: Context): Set<Int> =
+        context.getSystemService(ActivityManager::class.java)
+            .runningAppProcesses.orEmpty().mapNotNull { proc ->
+                Regex(":slot(\\d+)$").find(proc.processName)
+                    ?.groupValues?.get(1)?.toIntOrNull() }.toSet()
+    /** Evict: minta slot flush cookie/state dulu (file marker
+     *  dipoll watch SlotActivity), baru kill tertunda. */
+    private fun evictKill(context: Context, slot: Int, id: String) {
+        runCatching { File(context.filesDir, "flush_request_$id")
+            .writeText(System.currentTimeMillis().toString()) }
+        Handler(Looper.getMainLooper()).postDelayed({
+            synchronized(lock) { kill(context, ":slot$slot") } }, 900)
+    }
     private fun kill(context: Context, suffix: String) {
         val am = context.getSystemService(ActivityManager::class.java)
         // ":slot" = semua slot; selain itu endsWith persis
@@ -240,7 +253,7 @@ object Slots {
         runCatching { java.io.File(context.filesDir, "webview_cache_accounts")
             .writeText(count.toString()) }
     }
-    /** Setting slider WebView hidup: langkah 1, default 3, persisten,
+    /** Setting slider WebView hidup: langkah 1, default 6, persisten,
      *  di-clamp ke max dinamis jumlah akun (minimal 6). */
     fun totalMemGb(context: Context): Double = runCatching {
         val mi = ActivityManager.MemoryInfo()
@@ -363,7 +376,7 @@ object Slots {
             val slot = used.entries.firstOrNull {
                 Account.from(org.json.JSONObject(it.value)).id == id }?.key ?: continue
             cancelPendingFor(id)
-            kill(context, ":slot$slot"); used.remove(slot)
+            evictKill(context, slot, id); used.remove(slot)
             generations.remove(slot)
             purgeAccountFiles(context, id)
             AppLog.add(context, "INFO", "slot", id,
@@ -376,7 +389,7 @@ object Slots {
      *  UI_HIDDEN/BACKGROUND/MODERATE/RUNNING_* tidak mengusir. */
     fun trim(context: Context, level: Int) = synchronized(lock) {
         val order = used.values.map { Account.from(org.json.JSONObject(it)).id }
-        val target = trimEvictTarget(level, order.size)
+        val target = trimEvictTarget(level, order.size, maxAlive(context))
         if (target >= order.size) return@synchronized
         val nowTrim = android.os.SystemClock.elapsedRealtime()
         if (!trimEvictAllowed(level, lastTrimEvictElapsed, nowTrim))
@@ -388,7 +401,7 @@ object Slots {
             val slot = used.entries.firstOrNull {
                 Account.from(org.json.JSONObject(it.value)).id == evictId }?.key ?: continue
             cancelPendingFor(evictId)
-            kill(context, ":slot$slot"); used.remove(slot)
+            evictKill(context, slot, evictId); used.remove(slot)
             generations.remove(slot)
             purgeAccountFiles(context, evictId)
             AppLog.add(context, "WARN", "slot", evictId,
@@ -421,9 +434,16 @@ object Slots {
         cleanBootIfNeeded(context)
         val a = SharedExit.effective(context, a)
         val data = a.copy(quota = "", reset = "", group = "", pinned = false).json().toString()
+        // Prune assignment mati: proses slot sudah tidak hidup
+        // = assignment dibuang, tidak dianggap cache-hit.
+        val aliveProcs = aliveSlotProcesses(context)
+        val deadSlots = used.keys.filter { it !in aliveProcs }
+        deadSlots.forEach { used.remove(it); generations.remove(it) }
+        if (deadSlots.isNotEmpty()) persistAssignments(context)
         val same = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == a.id }
         var slot = same?.key
-        val reuse = same?.value == data
+        // Reuse wajib proses hidup.
+        val reuse = same?.value == data && slot != null && slot in aliveProcs
         if (slot == null) slot = classes.indices.firstOrNull { it !in used } ?: used.keys.first()
         if (!reuse) {
             val evicted = used[slot]?.let { Account.from(org.json.JSONObject(it)).id }
@@ -452,7 +472,7 @@ object Slots {
             val evictSlot = used.entries.firstOrNull {
                 Account.from(org.json.JSONObject(it.value)).id == evictId }?.key ?: continue
             cancelPendingFor(evictId)
-            kill(context, ":slot$evictSlot"); used.remove(evictSlot)
+            evictKill(context, evictSlot, evictId); used.remove(evictSlot)
             generations.remove(evictSlot)
             purgeAccountFiles(context, evictId)
             AppLog.add(context, "INFO", "slot", evictId,
