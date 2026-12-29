@@ -187,6 +187,8 @@ class MainActivity : ComponentActivity() {
                 runCatching { cardFocus[id]?.requestFocus() } }
         }
         val events = remember(tick) { Events.read(this) }
+        val sharedExitOn = remember(tick) {
+            SharedExit.load(this@MainActivity).first }
 
         val savedUi = remember { UiPrefs.load(this@MainActivity) }
         var query by rememberSaveable { mutableStateOf(savedUi.query) }
@@ -1214,6 +1216,97 @@ class MainActivity : ComponentActivity() {
                     }
                     }
                     }
+                    CollapsibleSection("Jalur internet bersama",
+                        subtitle = if (sharedExitOn)
+                            "Nyala: semua akun lewat exit bersama"
+                            else "Mati: tiap akun exit sendiri",
+                        open = "bersama" in settingsOpen,
+                        onToggle = { toggleSection("bersama") }) {
+                    val sharedNow = remember(tick) {
+                        SharedExit.load(this@MainActivity) }
+                    var sharedMain by remember(tick) { mutableStateOf(
+                        sharedNow.second?.let {
+                            proxyUrl(ProxySpec(it.type, it.host,
+                                it.port, it.user, it.pass, it.path))
+                        } ?: "") }
+                    var sharedBackup by remember(tick) {
+                        mutableStateOf(sharedNow.second?.backup ?: "") }
+                    var sharedError by remember { mutableStateOf("") }
+                    Text("Satu exit dipakai semua akun barengan. " +
+                        "Exit per akun tetap tersimpan dan dipakai " +
+                        "lagi kalau mode ini dimatikan. Exit bersama " +
+                        "mati = semua akun ditahan, tidak dialihkan " +
+                        "ke internet biasa. Ganti mode/exit memuat " +
+                        "ulang akun yang terbuka.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("Pakai exit bersama", Modifier.weight(1f))
+                        Switch(sharedNow.first, { want ->
+                            val main = parseProxy(sharedMain)
+                            if (want && (main == null ||
+                                    main.type == "none")) {
+                                sharedError = "Isi exit bersama " +
+                                    "utama dulu, baru nyalakan."
+                            } else {
+                                sharedError = ""
+                                val tpl = if (main != null &&
+                                        main.type != "none")
+                                    Account("__shared__", "Bersama",
+                                        main.type, main.host, main.port,
+                                        main.user, main.pass,
+                                        backup = sharedBackup.trim(),
+                                        strict = true, path = main.path)
+                                    else sharedNow.second
+                                SharedExit.save(this@MainActivity,
+                                    want, tpl)
+                                Slots.clearAll(this@MainActivity)
+                                tick++
+                            }
+                        }, Modifier.semantics {
+                            contentDescription = "Pakai exit bersama"
+                            stateDescription = if (sharedNow.first)
+                                "menyala" else "mati" })
+                    }
+                    OutlinedTextField(sharedMain, { sharedMain = it },
+                        Modifier.fillMaxWidth(),
+                        label = { Text("Exit bersama utama") },
+                        placeholder = { Text("wss://host/ws?k=token") },
+                        singleLine = true)
+                    OutlinedTextField(sharedBackup,
+                        { sharedBackup = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Exit bersama cadangan (boleh kosong)") },
+                        singleLine = true)
+                    if (sharedError.isNotEmpty()) Text(sharedError,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall)
+                    Button({
+                        val main = parseProxy(sharedMain)
+                        val backupOk = sharedBackup.isBlank() ||
+                            parseProxy(sharedBackup)?.type != "none"
+                        if (main == null || main.type == "none" ||
+                                !backupOk) {
+                            sharedError = "Format exit tidak terbaca. " +
+                                "Contoh wss://host/ws?k=token atau " +
+                                "socks5://user:pass@host:port."
+                        } else {
+                            sharedError = ""
+                            SharedExit.save(this@MainActivity,
+                                sharedNow.first,
+                                Account("__shared__", "Bersama",
+                                    main.type, main.host, main.port,
+                                    main.user, main.pass,
+                                    backup = sharedBackup.trim(),
+                                    strict = true, path = main.path))
+                            if (sharedNow.first)
+                                Slots.clearAll(this@MainActivity)
+                            tick++
+                            notice("Exit bersama tersimpan")
+                        }
+                    }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text("Simpan exit bersama") }
+                    }
                     CollapsibleSection("Backup & ekspor",
                         subtitle = remember(tick) { plainUiText(Backups.status(this@MainActivity)) },
                         open = "backup" in settingsOpen,
@@ -1607,8 +1700,11 @@ class MainActivity : ComponentActivity() {
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(plainUiText(cardExitQuotaLine(exit?.get(3), status?.get(3),
-                                            quotaLine, noProxy = a.type == "none",
+                                            quotaLine,
+                                            noProxy = !sharedExitOn &&
+                                                a.type == "none",
                                             verifiedAt = exitCheckedAt)) +
+                                        " · " + exitModeLabel(sharedExitOn) +
                                         (plainCardState?.let { " · $it" } ?: "") +
                                         (unlockLast?.let { unlockCardLabel(it[3]) }
                                             ?.let { " · " + plainUiText(it) } ?: ""),

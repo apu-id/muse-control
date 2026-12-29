@@ -2387,3 +2387,25 @@ fun exitCacheContextOk(savedNetHash: String, currentNetHash: String,
                        savedVersion: Int, currentVersion: Int): Boolean =
     savedNetHash.isNotBlank() && savedNetHash == currentNetHash &&
         savedVersion > 0 && savedVersion == currentVersion
+
+/** Exit efektif akun: mode bersama meng-override exit per akun
+ *  selama nyala (exit per akun tersimpan tidak diubah). Mode
+ *  bersama nyala tapi belum diatur = ditahan fail-closed
+ *  (proxy kosong strict), tidak jatuh ke internet biasa. */
+fun effectiveAccount(a: Account, sharedOn: Boolean,
+        shared: Account?): Account = when {
+    !sharedOn -> a
+    shared == null || shared.type == "none" ->
+        a.copy(type = "wss", host = "", port = 0, user = "",
+            pass = "", path = "/ws", backup = "", strict = true)
+    else -> a.copy(type = shared.type, host = shared.host,
+        port = shared.port, user = shared.user, pass = shared.pass,
+        path = shared.path, backup = shared.backup, strict = true)
+}
+fun exitModeLabel(sharedOn: Boolean): String =
+    if (sharedOn) "exit bersama" else "exit sendiri"
+/** Kunci konfigurasi exit efektif buat fingerprint slot: ganti
+ *  mode/exit bersama = kunci berubah = cache slot lama hangus. */
+fun exitConfigKey(a: Account): String = lengthPrefixed(listOf(
+    a.type, a.host, a.port.toString(), a.user, a.pass, a.path,
+    a.backup, a.strict.toString()))

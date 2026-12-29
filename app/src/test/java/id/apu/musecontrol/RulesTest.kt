@@ -2046,4 +2046,35 @@ class RulesTest {
         assertFalse(proxyAuthAnswerAllowed(null, null, 54321))
         assertFalse(proxyAuthAnswerAllowed("127.0.0.1", null, 54321))
     }
+
+    @org.junit.Test fun sharedExitMode() {
+        val own = Account("a1", "muse 1", "wss", "jp.contoh", 443,
+            pass = "tok-own", backup = "wss://cad.contoh/ws?k=x",
+            strict = false, path = "/ws")
+        val shared = Account("__shared__", "Bersama", "socks5",
+            "sg.contoh", 1080, user = "u", pass = "p",
+            backup = "http://cad2.contoh:8080", strict = true)
+        // Mati: exit sendiri utuh.
+        assertEquals(own, effectiveAccount(own, false, shared))
+        assertEquals("exit sendiri", exitModeLabel(false))
+        // Nyala: override utama+cadangan, identitas akun tetap.
+        val eff = effectiveAccount(own, true, shared)
+        assertEquals("a1", eff.id); assertEquals("muse 1", eff.label)
+        assertEquals("socks5", eff.type); assertEquals("sg.contoh", eff.host)
+        assertEquals(1080, eff.port)
+        assertEquals("http://cad2.contoh:8080", eff.backup)
+        assertTrue(eff.strict)
+        assertEquals("exit bersama", exitModeLabel(true))
+        // Nyala tapi belum diatur: ditahan, bukan internet biasa.
+        val held = effectiveAccount(own, true, null)
+        assertTrue(held.type != "none"); assertTrue(held.strict)
+        assertEquals("", held.host)
+        // Fingerprint exit berubah saat mode/exit bersama berubah.
+        assertTrue(exitConfigKey(own) != exitConfigKey(eff))
+        val shared2 = shared.copy(host = "id.contoh")
+        assertTrue(exitConfigKey(eff) !=
+            exitConfigKey(effectiveAccount(own, true, shared2)))
+        assertEquals(exitConfigKey(eff),
+            exitConfigKey(effectiveAccount(own, true, shared)))
+    }
 }

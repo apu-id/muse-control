@@ -154,7 +154,8 @@ object AntiScrollLayout {
 
 /** Tes proxy per akun: cek exit saja, tanpa login/kirim apa pun. Blocking. */
 object PathTest {
-    fun run(c: Context, a: Account): String {
+    fun run(c: Context, stored: Account): String {
+        val a = SharedExit.effective(c, stored)
         if (pathTestRoute(a.type, a.strict) != "proxy") {
             // Loop12: direct tidak dijalankan, tidak dicatat
             // sebagai bukti exit, nol request IP asli.
@@ -166,7 +167,6 @@ object PathTest {
         }
         // Proxied: hanya lewat Forwarder akun itu (fail-closed, tidak direct).
         val f = Forwarder(a)
-        val prevAuth = java.net.Authenticator.getDefault()
         return try {
             // Jawab 407 hanya forwarder tes ini (host+port persis),
             // authenticator sebelumnya dipulihkan sesudahnya.
@@ -190,7 +190,7 @@ object PathTest {
             }.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
             finish(c, a, exit)
         } finally {
-            java.net.Authenticator.setDefault(prevAuth)
+            java.net.Authenticator.setDefault(null)
             f.close()
         }
     }

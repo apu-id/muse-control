@@ -83,6 +83,10 @@ tetap konsisten; ganti jalur di tengah jalan bisa memicu checkpoint.
   gagal**; akun berproxy tidak pernah jatuh ke IP langsung.
 - Format: `wss://host/ws?k=token`, `socks5://user:pass@host:port`, atau
   `http://host:port`. Token disimpan terenkripsi di HP.
+- **Mode exit bersama** (Pengaturan → Jalur internet bersama): satu exit
+  utama+cadangan dipakai semua akun, meng-override exit per akun selama
+  nyala. Matikan = balik ke exit per akun yang tersimpan. Exit bersama
+  mati = semua akun ditahan, tidak jatuh ke internet biasa.
 - **Tes jalur** di kartu mengecek negara/kota jalur keluar akun itu tanpa
   login atau mengirim apa pun.
 

@@ -1950,8 +1950,10 @@ open class SlotActivity : Activity() {
         openStartedAt = System.currentTimeMillis()
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
         // Read the stored account, so a task restored from Recents never uses an outdated proxy.
-        val a = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
-        if (a == null) { finish(); return }
+        val stored = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
+        if (stored == null) { finish(); return }
+        // Exit efektif (mode bersama meng-override per akun).
+        val a = SharedExit.effective(this, stored)
         unlockMode = intent.getBooleanExtra("unlock", false)
         usageMode = intent.getBooleanExtra("usage", false)
         avatarForceRefresh = intent.getBooleanExtra("refreshAvatar", false)
