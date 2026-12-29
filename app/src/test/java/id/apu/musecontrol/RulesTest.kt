@@ -531,7 +531,7 @@ class RulesTest {
         assertEquals(null, nextSuspendVictim(listOf("a", "b"), "b", emptySet(), 3))
         // Undo jujur cap saja + jendela 10 dtk.
         assertEquals(10_000L, UNDO_WINDOW_MS)
-        assertTrue(undoHonestLabel(3).contains("cap ke 3"))
+        assertTrue(undoHonestLabel(3).contains("3 akun siap"))
         assertTrue(undoHonestLabel(3).contains("tidak siap lagi otomatis"))
         assertTrue(cacheExplainOneLine().contains("tanpa refresh"))
         assertFalse(cacheExplainOneLine().contains("WebView"))
@@ -563,7 +563,7 @@ class RulesTest {
         assertTrue(pinAllowed(3, 3, true))
         assertTrue(pinCapLabel(2, 3).contains("Sematan 2/3"))
         assertTrue(pinCapLabel(3, 3).contains("penuh"))
-        assertTrue(pinCapLabel(4, 3).contains("melebihi cap"))
+        assertTrue(pinCapLabel(4, 3).contains("melebihi batas"))
         // Pin berlebih: pin paling lama korban, total tidak langgar cap.
         assertEquals(listOf("a"),
             slotSuspendOrder(listOf("a", "b", "c"), "c", setOf("a", "b"), 2))
