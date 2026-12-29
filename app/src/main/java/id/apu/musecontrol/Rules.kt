@@ -2565,8 +2565,10 @@ fun dataSuffixDecision(installed: String, accountId: String): String =
     when { installed.isEmpty() -> "pasang"
         installed == accountId -> "sudah"; else -> "restart" }
 
-/** Kirim log debug: default mati, endpoint diisi user sendiri
- *  (opt-in pengaturan), hanya https tanpa userinfo. */
+/** Kirim log: default backend Vercel (tanpa auth user, jadi
+ *  issue GitHub), user boleh ganti/kosongkan endpoint sendiri.
+ *  Hanya https tanpa userinfo, tidak pernah IP tailnet pribadi. */
+const val DEFAULT_LOG_ENDPOINT = "https://muse-control-log.vercel.app/api/log"
 fun validDebugLogEndpoint(raw: String): Boolean = runCatching {
     val u = java.net.URI(raw.trim())
     u.scheme == "https" && !u.host.isNullOrBlank() && u.userInfo == null

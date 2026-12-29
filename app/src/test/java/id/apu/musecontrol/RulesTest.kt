@@ -9,6 +9,8 @@ class RulesTest {
         assertEquals("sudah", dataSuffixDecision("a1", "a1"))
         assertEquals("restart", dataSuffixDecision("a1", "a2"))
         assertFalse(debugLogSendAllowed(true, 10))
+        assertTrue(validDebugLogEndpoint(DEFAULT_LOG_ENDPOINT))
+        assertTrue(debugLogSendAllowed(true, 10, DEFAULT_LOG_ENDPOINT))
         assertTrue(debugLogSendAllowed(true, 10, "https://example.com/log"))
         assertFalse(debugLogSendAllowed(false, 10, "https://example.com/log"))
         assertFalse(debugLogSendAllowed(true, 0, "https://example.com/log"))

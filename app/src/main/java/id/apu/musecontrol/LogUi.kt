@@ -42,7 +42,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var debugEndpoint by remember { mutableStateOf(
-        context.getSharedPreferences("ui_list", 0).getString("debug_log_endpoint", "") ?: "") }
+        context.getSharedPreferences("ui_list", 0).getString("debug_log_endpoint", DEFAULT_LOG_ENDPOINT) ?: DEFAULT_LOG_ENDPOINT) }
     val all = remember(version) { AppLog.read(context) }
     val shown = all.filter { logMatches(it, level, category, account, query, detail, AppLog.identitySalt(context)) }
     // Nama lokal saja; log/ekspor bawa hash identitas, bukan id mentah.
@@ -111,12 +111,18 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                 }.onFailure { message = "Gagal membagikan log" }
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Bagikan") }
             TextButton({ exporter.launch("muse-control-log.txt") }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Ekspor") }
-            // Opt-in: endpoint diisi user sendiri di bawah, default
-            // kosong = tidak kirim ke mana pun.
+            // Default backend Vercel; endpoint bisa diganti/
+            // dikosongkan user di bawah. Gagal = fallback Ekspor.
             TextButton({
                 if (debugLogSendAllowed(true, shown.size, debugEndpoint)) {
                     message = "Mengirim log…"
-                    val payload = text(shown.takeLast(1000))
+                    val logText = text(shown.takeLast(1000))
+                    val ver = runCatching { context.packageManager
+                        .getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+                    val payload = org.json.JSONObject()
+                        .put("version", ver)
+                        .put("device", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})")
+                        .put("log", logText).toString()
                     val endpoint = debugEndpoint.trim()
                     Thread {
                         var conn: java.net.HttpURLConnection? = null
@@ -126,17 +132,17 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                             c.instanceFollowRedirects = false
                             c.requestMethod = "POST"; c.doOutput = true
                             c.connectTimeout = 8000; c.readTimeout = 8000
-                            c.setRequestProperty("Content-Type", "text/plain")
+                            c.setRequestProperty("Content-Type", "application/json")
                             c.outputStream.use { it.write(payload.toByteArray()) }
                             c.responseCode in 200..299
                         }.getOrDefault(false)
                         runCatching { conn?.disconnect() }
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            message = if (ok) "Log terkirim ke endpoint kamu"
-                                else "Gagal kirim, pakai Bagikan"
+                            message = if (ok) "Log terkirim, jadi issue GitHub"
+                                else "Gagal kirim (backend belum siap?), pakai Ekspor"
                         }
                     }.start()
-                } else message = "Isi endpoint https kamu dulu di bawah"
+                } else message = "Endpoint kosong, pakai Ekspor"
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log") }
             TextButton({
                 // Tanpa token di app: buka form issue GitHub prefilled
@@ -171,7 +177,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             OutlinedTextField(debugEndpoint, { debugEndpoint = it },
                 Modifier.weight(1f).heightIn(min = 48.dp),
                 label = { Text("Endpoint kirim log (https, opsional)") },
-                placeholder = { Text("https://server-kamu/log") },
+                placeholder = { Text(DEFAULT_LOG_ENDPOINT) },
                 singleLine = true)
             TextButton({
                 val v = debugEndpoint.trim()
