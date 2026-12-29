@@ -161,7 +161,7 @@ object Slots {
             val am = context.getSystemService(ActivityManager::class.java)
             val aliveSlots = am.runningAppProcesses.orEmpty()
                 .mapNotNull { proc ->
-                    Regex(":slot(\d+)$").find(proc.processName)
+                    Regex(":slot(\\d+)$").find(proc.processName)
                         ?.groupValues?.get(1)?.toIntOrNull() }.toSet()
             val fpOk = saved.filter { (slot, id) ->
                 val a = accounts.firstOrNull { it.id == id }
