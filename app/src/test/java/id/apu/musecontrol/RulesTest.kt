@@ -421,7 +421,7 @@ class RulesTest {
 
     @Test fun cacheWebViewLruDanTanpaRefresh() {
         // LRU maks 2: buka akun ketiga usir paling lama, sekarang aman.
-        // Slider langkah 1 default 3, max dinamis jumlah akun (min 6).
+        // Slider langkah 1 default 6, max dinamis jumlah akun (min 6).
         assertEquals(6, slotCacheSliderMax(0))
         assertEquals(6, slotCacheSliderMax(6))
         assertEquals(9, slotCacheSliderMax(9))
@@ -448,7 +448,8 @@ class RulesTest {
         assertEquals(1, slotCacheRamCap(2.0)); assertEquals(3, slotCacheRamCap(6.0))
         assertEquals(4, slotCacheEffectiveMax(9, 8.0))
         assertEquals(4, slotCacheMax("9", 9, 8.0))
-        assertTrue(slotCacheDesc(3, 9).contains("belum terukur"))
+        assertTrue(slotCacheDesc(6, 9).contains("belum terukur"))
+        assertTrue(slotCacheDesc(3, 9).contains("Ditangguhkan"))
         assertTrue(slotCacheNeedsConfirm(3, 1, 3))
         assertEquals(listOf("a"),
             slotEvictIds(listOf("a", "b", "c"), "c", max = 2))
@@ -460,7 +461,7 @@ class RulesTest {
         assertEquals(emptyList<String>(),
             slotEvictIds(listOf("a", "b"), "b"))
         // Cek video jalan dilindungi walau paling lama (cap 2 eksplisit;
-        // default slider sekarang 3, tiga akun semua muat).
+        // default slider sekarang 6, tiga akun semua muat).
         assertEquals(listOf("b"),
             slotEvictIds(listOf("a", "b", "c"), "c", setOf("a"), max = 2))
         assertEquals(emptyList<String>(),

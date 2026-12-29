@@ -20,6 +20,9 @@ object Slots {
         Slot23::class.java)
     private val used = LinkedHashMap<Int, String>(16, 0.75f, true)
     private val lock = Any()
+    // Satu Handler: removeCallbacks hanya cocok target Handler
+    // yang sama, Handler fresh tiap panggil = batal gagal.
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var clean = false
     private var pssCacheMb = 0L
     private var pssCacheAt = 0L
@@ -59,7 +62,7 @@ object Slots {
         val victims = pendingOpens.filter {
             accountId == null || it.accountId == accountId }
         victims.forEach {
-            Handler(Looper.getMainLooper()).removeCallbacks(it.task) }
+            mainHandler.removeCallbacks(it.task) }
         pendingOpens.removeAll(victims)
         if (pendingOpens.isEmpty()) queuedCold = 0
     }
@@ -132,6 +135,16 @@ object Slots {
             // Reconcile pakai exit efektif: ganti mode/exit
             // bersama saat proses utama mati = fp beda = slot
             // lama tidak pulih sebagai cache-hit.
+            // Data akun tak terbaca BUKAN akun kosong: jangan
+            // bunuh slot hidup / timpa assignment. Sesi tetap,
+            // reconcile dilewati boot ini.
+            if (runCatching { Store(context).unreadable() }
+                    .getOrDefault(false)) {
+                AppLog.add(context, "WARN", "slot", "",
+                    "data akun tak terbaca, slot hidup dibiarkan")
+                appCtx = context.applicationContext
+                clean = true; return
+            }
             val accounts = runCatching { Store(context).load() }
                 .getOrDefault(emptyList())
                 .map { SharedExit.effective(context, it) }
@@ -201,7 +214,7 @@ object Slots {
     private fun evictKill(context: Context, slot: Int, id: String) {
         runCatching { File(context.filesDir, "flush_request_$id")
             .writeText(System.currentTimeMillis().toString()) }
-        Handler(Looper.getMainLooper()).postDelayed({
+        mainHandler.postDelayed({
             synchronized(lock) { kill(context, ":slot$slot") } }, 900)
     }
     private fun kill(context: Context, suffix: String) {
@@ -412,14 +425,18 @@ object Slots {
 
     /** App ditutup: semua slot cache dimatikan, tidak ada WebView nyangkut. */
     fun clearAll(context: Context) = synchronized(lock) {
-        // Satu transaksi: assignment kosong ditulis atomik
-        // sebelum slot dimatikan, tidak bangkit di boot berikut.
+        // Ganti exit: assignment DIPERTAHANKAN (slot tetap milik
+        // akunnya), generasi naik biar marker lama invalid, slot
+        // diminta flush cookie/state dulu baru kill tertunda.
+        // Wipe assignment = cold+login ulang percuma.
         cancelPendingFor(null)
-        val ids = used.values.map {
-            Account.from(org.json.JSONObject(it)).id }
-        used.clear(); generations.clear(); persistAssignments(context)
-        ids.forEach { purgeAccountFiles(context, it) }
-        kill(context, ":slot"); clean = true
+        for ((slot, data) in used.entries.toList()) {
+            val id = Account.from(org.json.JSONObject(data)).id
+            generations[slot] = (generations[slot] ?: 0) + 1
+            purgeAccountFiles(context, id)
+            evictKill(context, slot, id)
+        }
+        persistAssignments(context)
     }
 
     fun open(context: Context, a: Account, unlock: Boolean = false, usage: Boolean = false,
@@ -443,7 +460,15 @@ object Slots {
         val same = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == a.id }
         var slot = same?.key
         // Reuse wajib proses hidup.
-        val reuse = same?.value == data && slot != null && slot in aliveProcs
+        // Reuse banding terstruktur, bukan raw JSON string
+        // (urutan field/default beda = cold percuma).
+        val sameAccount = same?.let {
+            runCatching { Account.from(org.json.JSONObject(it.value)) }
+                .getOrNull() }
+        val reuse = sameAccount != null && sameAccount.id == a.id &&
+            sameAccount.label == a.label &&
+            exitConfigKey(sameAccount) == exitConfigKey(a) &&
+            slot != null && slot in aliveProcs
         if (slot == null) slot = classes.indices.firstOrNull { it !in used } ?: used.keys.first()
         if (!reuse) {
             val evicted = used[slot]?.let { Account.from(org.json.JSONObject(it)).id }
@@ -506,7 +531,7 @@ object Slots {
             val young = pendingOpens.filter {
                 tapCancelsQueued(nowTap - it.at) }
             young.forEach {
-                Handler(Looper.getMainLooper()).removeCallbacks(it.task) }
+                mainHandler.removeCallbacks(it.task) }
             pendingOpens.removeAll(young)
             if (pendingOpens.isEmpty()) queuedCold = 0
             AppLog.add(context, "INFO", "slot", a.id,
@@ -550,7 +575,7 @@ object Slots {
                 else context.startActivity(intent)
             }
             pendingOpens += PendingOpen(task, queuedAt, a.id, generations[slot] ?: 0)
-            Handler(Looper.getMainLooper()).postDelayed(task, delay)
+            mainHandler.postDelayed(task, delay)
         }
     }
 }

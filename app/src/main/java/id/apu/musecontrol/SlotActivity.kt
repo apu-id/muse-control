@@ -4019,6 +4019,9 @@ open class SlotActivity : Activity() {
         }
     }
     override fun onStop() {
+        // SPA tak trigger onPageFinished: flush cookie di sini
+        // biar kill proses tak bawa sesi belum tersimpan.
+        runCatching { CookieManager.getInstance().flush() }
         // Picker/izin/pengaturan eksternal bukan background: call,
         // chat, dan upload tidak dibunuh karenanya.
         if (expectingExternal) {
@@ -4090,6 +4093,7 @@ open class SlotActivity : Activity() {
         }
     }
     override fun onPause() {
+        runCatching { CookieManager.getInstance().flush() }
         excludeTaskFromRecents()
         resumed = false
         if (expectingExternal) {
@@ -4149,6 +4153,7 @@ open class SlotActivity : Activity() {
         // Slot ditutup user/sistem di tengah cek: finalisasi sekarang,
         // jangan tinggalkan kartu "jalan" dan antrian bulk macet.
         if (unlockPhase != 0 && !unlockFinalDone) unlockFinish("belum-jelas")
+        runCatching { CookieManager.getInstance().flush() }
         web?.let { saveWebState(it); it.stopLoading(); it.destroy() }
         web = null
         downloadReceiver?.let { runCatching { unregisterReceiver(it) } }
