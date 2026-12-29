@@ -1791,7 +1791,7 @@ open class SlotActivity : Activity() {
             val h = rawHost.lowercase().removePrefix("[").removeSuffix("]")
             if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true
             if (h == "::1" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return true
-            val m = Regex("^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$").matchEntire(h)
+            val m = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(h)
             if (m != null) {
                 val a = m.groupValues[1].toIntOrNull() ?: return true
                 val b = m.groupValues[2].toIntOrNull() ?: return true
