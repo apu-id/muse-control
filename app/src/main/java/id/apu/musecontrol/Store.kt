@@ -87,7 +87,24 @@ class Store(context: Context) {
         return list
     }
 
+    /** true = ada data tersimpan yang tidak bisa dibaca utuh (dekripsi/JSON/entri rusak). */
+    fun unreadable(): Boolean = prefs.contains("data") && runCatching {
+        val raw = prefs.getString("data", null)!!
+        val text = when (legacyFormatKind(raw)) {
+            "akun-polos-lama", "json-lama" -> raw
+            else -> openText(raw)
+        }
+        val arr = if (text.trimStart().startsWith("{"))
+            JSONObject(text).getJSONArray("accounts") else JSONArray(text)
+        for (i in 0 until arr.length())
+            require(safeAccountKey(Account.from(arr.getJSONObject(i)).id))
+    }.isFailure
+
     fun save(list: List<Account>) {
+        // Jangan hilangkan data lama yang tidak terbaca: simpan salinannya dulu.
+        if (unreadable()) prefs.edit()
+            .putString("data_rusak_" + System.currentTimeMillis(), prefs.all["data"].toString())
+            .commit()
         prefs.edit().putString("data", sealText(JSONArray(list.map { it.json() }).toString())).commit()
     }
 }
