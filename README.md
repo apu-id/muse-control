@@ -4,8 +4,8 @@
 
 **Banyak akun Muse dalam satu HP — setiap akun terpisah, sesi login tidak tercampur.**
 
-[![Release](https://img.shields.io/github/v/release/apute098/muse-control?label=release)](https://github.com/apute098/muse-control/releases/latest)
-[![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](https://github.com/apute098/muse-control/releases/latest)
+[![Release](https://img.shields.io/github/v/release/apu-id/muse-control?label=release)](https://github.com/apu-id/muse-control/releases/latest)
+[![Android](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](https://github.com/apu-id/muse-control/releases/latest)
 [![Status](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 
 > **Beta, bukan aplikasi resmi Meta** dan tidak berafiliasi dengan Meta.
@@ -13,7 +13,7 @@
 
 ## ⬇️ Unduh
 
-**[Unduh APK terbaru dari GitHub Release →](https://github.com/apute098/muse-control/releases/latest)**
+**[Unduh APK terbaru dari GitHub Release →](https://github.com/apu-id/muse-control/releases/latest)**
 
 Ambil file `muse-control-<versi>.apk`, izinkan install dari sumber itu bila
 Android meminta. Syarat: **Android 10 (API 29) ke atas**. Setiap rilis juga
@@ -60,13 +60,13 @@ percaya. Ekspor terenkripsi passphrase; ekspor tidak memuat cookie/sesi
 login. Jangan pernah membagikan password, cookie, atau token ke siapa pun,
 termasuk di issue repo ini.
 
-## Keterbatasan jujur (v0.7.0.0.10-beta)
+## Keterbatasan jujur (v0.7.0.0.11-beta)
 
 - Halaman Muse, login, checkpoint, dan captcha di dalam WebView di luar
   kendali app; login bisa kena checkpoint seperti browser biasa.
 - Kuota hanya terbaca sesudah halaman Settings → Usage akun itu dibuka.
 - Status sesi dibaca dari halaman; tidak ada cek massal.
-- APK rilis sampai v0.7.0.0.10-beta ditandatangani **debug keystore**
+- APK rilis sampai v0.7.0.0.11-beta ditandatangani **debug keystore**
   dari GitHub Actions. Rilis berikutnya memakai keystore permanen
   (lihat Signing rilis): karena signature berganti, APK baru tidak bisa
   menimpa yang lama — ekspor dulu, uninstall sekali, lalu install baru.
