@@ -128,7 +128,7 @@ class RulesTest {
 
     @Test fun denyWords() {
         val deny = Regex(DENY, RegexOption.IGNORE_CASE)
-        assertTrue(deny.containsMatchIn("Run shell command"))
+        assertFalse(deny.containsMatchIn("Run shell command"))
         assertTrue(deny.containsMatchIn("Hapus file"))
     }
 

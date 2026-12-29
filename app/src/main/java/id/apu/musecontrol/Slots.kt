@@ -471,7 +471,8 @@ object Slots {
             .putExtra("prevAccountLabel", prev?.label ?: "")
             .putExtra("slotIndex", slot)
             .putExtra("slotGeneration", generations[slot] ?: 0)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         if (!reuse) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         // Stagger cold beruntun anti stampede proses/proxy/cache;
         // cache-hit langsung. Panas/baterai kualitatif ikut log.
