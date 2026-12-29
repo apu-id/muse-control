@@ -137,6 +137,9 @@ class WsSocket(private val inner: Socket) : Socket() {
         override fun close() = this@WsSocket.close()
     }
 
+    // Socket() dasar tidak pernah connect; SSLSocketFactory.createSocket menolak
+    // membungkus socket yang tidak connected, jadi ikuti socket di dalamnya.
+    override fun isConnected(): Boolean = !closed && inner.isConnected
     override fun getInputStream(): InputStream = input
     override fun getOutputStream(): OutputStream = output
     override fun close() {

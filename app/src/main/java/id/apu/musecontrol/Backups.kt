@@ -30,6 +30,8 @@ object Backups {
             val store = Store(c)
             // Format sama dengan ekspor manual: + quota/hasil cek/avatar,
             // tanpa cookie/sesi login.
+            // Data tak terbaca: gagal, jangan timpa backup lama dengan list kosong.
+            check(!store.unreadable())
             val data = Transfer.build(c, store.load())
             val sealed = Vault.seal(data, store.openText(p.getString("phrase", null)!!).toCharArray())
             c.contentResolver.openOutputStream(Uri.parse(uri), "wt")!!.use { it.write(sealed) }
