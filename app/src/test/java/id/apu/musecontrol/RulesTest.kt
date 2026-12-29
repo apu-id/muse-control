@@ -441,7 +441,7 @@ class RulesTest {
         assertEquals("3 siap tanpa muat ulang · 6 dimuat lagi saat dibuka", slotCacheLabel(3, 9))
         assertEquals("9 siap tanpa muat ulang · 0 dimuat lagi saat dibuka · semua", slotCacheLabel(9, 9))
         assertTrue(slotCacheDesc(1, 9).contains("Paling ringan"))
-        assertTrue(slotCacheDesc(3, 9).contains("default"))
+        assertTrue(slotCacheDesc(6, 9).contains("default"))
         assertTrue(slotCacheDesc(9, 9).contains("OOM"))
         assertTrue(slotCacheDesc(30, 30).contains("efektif maks 24"))
         // Cap RAM + konfirmasi turun + label jujur.
