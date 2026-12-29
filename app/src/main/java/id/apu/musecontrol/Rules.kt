@@ -90,18 +90,55 @@ fun percentEncode(s: String): String = s.toByteArray().joinToString("") { b ->
     if (c.toChar().isLetterOrDigit() || c.toChar() in "-._~") c.toChar().toString() else "%%%02X".format(c)
 }
 
-/** Cards mentioning these are never auto-approved. A safety net, not a security boundary. */
-const val DENY = "send|kirim|post|publish|delete|remove|hapus|pay|bayar|buy|beli|purchase|order|transfer|" +
-    "shell|command|terminal|execute|run|jalankan|mcp|email|password|token"
+/** Kartu yang menyebut ini tidak pernah di-auto-approve.
+ *  Sempit disengaja: run/shell/mcp/email justru gunanya fitur.
+ *  Jaring pengaman, bukan batas keamanan. */
+const val DENY = "pay|bayar|buy|beli|purchase|transfer|" +
+    "delete|remove|hapus|send|kirim|post|publish|password|token"
 
-/** Clicks one approve button if its card is readable and has no denied word. */
+/** Efektif: global ON = semua akun, per-akun ON = akun itu saja. */
+fun autoApproveEffective(globalOn: Boolean, accountOn: Boolean): Boolean =
+    globalOn || accountOn
+
+/** Teks tombol yang boleh diklik otomatis. Varian always/forever
+ *  sengaja tidak masuk: izin permanen tidak diberikan diam-diam. */
+fun approveButtonAllowed(text: String): Boolean =
+    Regex("^(approve|allow|setujui|izinkan)" +
+        "( once| sekali| & run| and run| & jalankan)?$",
+        RegexOption.IGNORE_CASE).matches(text.trim())
+
+/** Kata deny pertama di teks kartu, atau null. Murni buat test. */
+fun approveDenyWord(cardText: String): String? =
+    Regex("\\b($DENY)\\b", RegexOption.IGNORE_CASE)
+        .find(cardText)?.value?.lowercase()
+
+/** Hasil approveJs dari evaluateJavascript (string berkuot JSON):
+ *  "clicked", "skip:<alasan>", atau null. */
+fun approveSkipReason(raw: String?): String? {
+    val v = raw?.trim()?.removeSurrounding("\"") ?: return null
+    return if (v.startsWith("skip:")) v.removePrefix("skip:")
+        .take(80).ifBlank { "tidak diketahui" } else null
+}
+
+/** Klik satu tombol approve yang kartunya terbaca + tanpa kata
+ *  deny. Balikan: clicked / skip:<alasan ringkas> / none, buat
+ *  log diagnostik teredaksi (tanpa teks kartu). */
 fun approveJs(): String = """
-(()=>{const deny=/$DENY/i;
+(()=>{const deny=/\b($DENY)\b/i;
+const ok=/^(approve|allow|setujui|izinkan)( once| sekali| & run| and run| & jalankan)?$/i;
+const like=/(approve|allow|setujui|izinkan)/i;
+let skip='';
 for(const b of document.querySelectorAll('button,[role=button]')){
-if(b.disabled||b.dataset.mc||!/^(approve|allow|setujui|izinkan)$/i.test((b.innerText||'').trim()))continue;
+const label=(b.innerText||'').trim();
+if(b.disabled||b.dataset.mc||!like.test(label))continue;
+if(!ok.test(label)){if(!skip)skip='tombol:'+label.slice(0,40);continue}
 let c=b;for(let i=0;i<6&&c.parentElement&&c.innerText.length<60;i++)c=c.parentElement;
-const t=c.innerText;if(t.length<60||t.length>1500||deny.test(t))continue;
-b.dataset.mc='1';b.click();return true}return false})()
+const t=c.innerText;
+if(t.length<60||t.length>1500){if(!skip)skip='kartu-tidak-terbaca';continue}
+const d=t.match(deny);
+if(d){if(!skip)skip='deny:'+d[1].toLowerCase();continue}
+b.dataset.mc='1';b.click();return 'clicked'}
+return skip?'skip:'+skip:'none'})()
 """
 
 /** Netscape cookie file to (url, Set-Cookie header) pairs, plus the number of skipped rows. */

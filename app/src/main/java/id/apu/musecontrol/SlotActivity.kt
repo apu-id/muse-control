@@ -209,14 +209,40 @@ open class SlotActivity : Activity() {
     }
     companion object { private val downloadSlots = Semaphore(2) }
 
+    private var lastApproveSkipLogAt = 0L
+    private var lastApproveSkipReason = ""
+    /** Poll auto-approve jalan selama slot/proses hidup, termasuk
+     *  latar (akun tidak dibuka tetap bisa approve). Berhenti saat
+     *  destroy/logout; toggle off = poll ringan tanpa klik.
+     *  Interval latar lebih renggang anti boros. */
     private val approve = object : Runnable {
         override fun run() {
-            val w = web ?: return
-            val on = File(filesDir, "auto_on").exists() && File(filesDir, "auto_$accountId").exists()
-            if (on && onMuse(w.url)) w.evaluateJavascript(approveJs()) {
-                if (it == "true") Events.add(this@SlotActivity, accountId, "approve", accountLabel)
-            }
-            handler.postDelayed(this, Random.nextLong(4000, 9000))
+            if (isDestroyed || !identityValid) return
+            val w = web
+            val on = autoApproveEffective(
+                File(filesDir, "auto_on").exists(),
+                File(filesDir, "auto_$accountId").exists())
+            if (on && w != null && onMuse(w.url))
+                w.evaluateJavascript(approveJs()) { raw ->
+                    if (raw == "\"clicked\"")
+                        Events.add(this@SlotActivity, accountId,
+                            "approve", accountLabel)
+                    else approveSkipReason(raw)?.let { reason ->
+                        // Diagnostik teredaksi anti spam: alasan
+                        // sama maksimal sekali per 5 menit.
+                        val now = System.currentTimeMillis()
+                        if (reason != lastApproveSkipReason ||
+                                now - lastApproveSkipLogAt > 300_000) {
+                            lastApproveSkipReason = reason
+                            lastApproveSkipLogAt = now
+                            AppLog.add(applicationContext, "WARN",
+                                "approve", accountId,
+                                "kartu approval dilewati: $reason")
+                        }
+                    }
+                }
+            handler.postDelayed(this,
+                if (resumed) Random.nextLong(4000, 9000) else 15_000)
         }
     }
 
@@ -1201,6 +1227,7 @@ open class SlotActivity : Activity() {
         }
         if (!identityChangeInvalidates(event)) return
         identityValid = false
+        handler.removeCallbacks(approve)
         // Loop18 logout/ganti identitas: antre retry lama
         // dibuang, download berpesan, latar diam.
         if (pendingRetryChannels.isNotEmpty()) {
@@ -3025,6 +3052,8 @@ open class SlotActivity : Activity() {
     }
     private fun connect(a: Account, useExitCache: Boolean = false) {
         identityValid = true
+        handler.removeCallbacks(approve)
+        handler.postDelayed(approve, 5000)
         // Generasi baru tiap verifikasi: respons lama dibuang,
         // semua jalur menunggu pintu yang sama (single-flight).
         exitGateGeneration++
@@ -4029,7 +4058,7 @@ open class SlotActivity : Activity() {
             // WebView); yang dibiarkan hidup cuma halaman/koneksi.
             handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry)
             handler.removeCallbacks(usageNav); handler.removeCallbacks(health)
-            handler.removeCallbacks(watch); handler.removeCallbacks(approve)
+            handler.removeCallbacks(watch)
             handler.removeCallbacks(busyWatch); busyWatchActive = false
             web?.let { saveWebState(it) }
             CookieManager.getInstance().flush(); super.onPause(); return
@@ -4041,7 +4070,7 @@ open class SlotActivity : Activity() {
         unlockSave(); scheduleUnlockDeadline()
         handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry); handler.removeCallbacks(usageNav)
         handler.removeCallbacks(health); handler.removeCallbacks(watch)
-        handler.removeCallbacks(approve)
+        // Auto-approve tetap poll di latar (interval renggang).
         // Background: polling berat berhenti, media pause, tapi
         // halaman slot hidup TIDAK dibekukan (cache agresif +
         // deteksi selesai). Watch avatar khusus jalan kalau sibuk.

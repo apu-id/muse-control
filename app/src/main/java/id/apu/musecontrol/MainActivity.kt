@@ -786,7 +786,8 @@ class MainActivity : ComponentActivity() {
             }
             // Warning auto-approve: satu banner global bisa ditutup, bukan tiap kartu.
             val autoEffective = list.filter {
-                flag("auto_on").exists() && flag("auto_${it.id}").exists() }
+                autoApproveEffective(flag("auto_on").exists(),
+                    flag("auto_${it.id}").exists()) }
             val autoEffectiveLabels = autoEffective.map { it.label }
             val autoSignature = autoEffective.joinToString(",") { it.id }
             if (autoEffectiveLabels.isNotEmpty() && autoBannerDismissed != autoSignature) {
@@ -795,7 +796,7 @@ class MainActivity : ComponentActivity() {
                     Row(Modifier.heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("⚠ Auto-approve ON (${autoEffectiveLabels.joinToString(", ")}): " +
-                            "kartu approval email/MCP diklik otomatis.",
+                            "kartu approval diklik otomatis, termasuk saat akun di latar. Kartu bayar/hapus/kirim tetap dilewati.",
                             Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.bodySmall, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
@@ -1008,7 +1009,7 @@ class MainActivity : ComponentActivity() {
                     val auto = remember(tick) { flag("auto_on").exists() }
                     val lock = remember(tick) { flag("lock").exists() }
                     Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto-approve global", Modifier.weight(1f))
+                        Text("Auto-approve semua akun", Modifier.weight(1f))
                         Switch(auto, { if (it) autoConfirm = "global" else setFlag("auto_on", false) },
                             Modifier.semantics {
                                 contentDescription = autoApproveSwitchLabel(auto, "global")
@@ -1832,7 +1833,7 @@ class MainActivity : ComponentActivity() {
         }
 
         autoConfirm?.let { target ->
-            val label = if (target == "global") "global (semua akun yang akunnya ON)"
+            val label = if (target == "global") "semua akun"
                 else list.firstOrNull { it.id == target }?.label ?: target
             AlertDialog(onDismissRequest = { autoConfirm = null },
                 title = { Text("Nyalakan auto-approve?") },
@@ -1983,7 +1984,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedTextField(reset, { reset = it }, label = { Text("Reset (YYYY-MM-DD)") })
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("Auto-approve akun ini", Modifier.weight(1f))
+                            Text("Auto-approve akun ini saja", Modifier.weight(1f))
                             Switch(auto, { if (it) autoConfirm = a.id else setFlag("auto_${a.id}", false) },
                                 Modifier.semantics {
                                     contentDescription = autoApproveSwitchLabel(auto, a.label)

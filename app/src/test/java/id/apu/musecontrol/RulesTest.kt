@@ -2077,4 +2077,35 @@ class RulesTest {
         assertEquals(exitConfigKey(eff),
             exitConfigKey(effectiveAccount(own, true, shared)))
     }
+
+    @org.junit.Test fun autoApproveRules() {
+        // Semantik OR: global semua, per-akun itu saja.
+        assertTrue(autoApproveEffective(true, false))
+        assertTrue(autoApproveEffective(false, true))
+        assertTrue(autoApproveEffective(true, true))
+        assertFalse(autoApproveEffective(false, false))
+        // Varian tombol nyata boleh, always/forever tidak.
+        for (t in listOf("Approve", "Allow", "Setujui", "Izinkan",
+                "Approve once", "Allow once", "Setujui sekali",
+                "Izinkan sekali", "Approve & run", "allow and run"))
+            assertTrue(t, approveButtonAllowed(t))
+        for (t in listOf("Always allow", "Allow always",
+                "Approve forever", "Deny", "Cancel", "Approve all"))
+            assertFalse(t, approveButtonAllowed(t))
+        // Deny sempit: run/shell/mcp/email boleh, keras ditolak.
+        assertEquals(null, approveDenyWord(
+            "Run shell command via MCP to read email"))
+        assertEquals("pay", approveDenyWord("Pay invoice now"))
+        assertEquals("hapus", approveDenyWord("Hapus file ini"))
+        assertEquals("send", approveDenyWord("Send email to team"))
+        assertEquals("token", approveDenyWord("Share the token"))
+        // approveJs memuat varian + deny sempit, tanpa shell/mcp.
+        val js = approveJs()
+        assertTrue(js.contains("once")); assertTrue(js.contains("sekali"))
+        assertFalse(js.contains("shell")); assertFalse(js.contains("mcp"))
+        // Alasan skip terparse dari hasil evaluateJavascript.
+        assertEquals("deny:pay", approveSkipReason("\"skip:deny:pay\""))
+        assertEquals(null, approveSkipReason("\"clicked\""))
+        assertEquals(null, approveSkipReason(null))
+    }
 }
