@@ -1973,6 +1973,13 @@ open class SlotActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // MIUI/HyperOS Recents kadang mengabaikan
+        // excludeFromRecents manifest; paksa di runtime juga.
+        runCatching {
+            (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
+                .appTasks.firstOrNull { it.taskInfo.taskId == taskId }
+                ?.setExcludeFromRecents(true)
+        }
         cleanupLater()
         openStartedAt = System.currentTimeMillis()
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
