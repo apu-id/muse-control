@@ -113,7 +113,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             // tailnet-only PC (Tailscale harus nyala). Gagal = pesan
             // jujur, fallback tombol Bagikan file manual di atas.
             TextButton({
-                if (!debugLogSendAllowed(true, shown.size)) return@TextButton
+                if (debugLogSendAllowed(true, shown.size)) {
                 message = "Mengirim log debug…"
                 val payload = text(shown.takeLast(1000))
                 Thread {
@@ -131,6 +131,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                             else "Gagal kirim (Tailscale nyala?), pakai Bagikan"
                     }
                 }.start()
+                }
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log debug") }
             TextButton({ confirm = true }, Modifier.heightIn(min = 48.dp)) { Text("Hapus") }
         }
