@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RulesTest {
+    @Test fun sesiPersisten17() {
+        assertEquals("pasang", dataSuffixDecision("", "a1"))
+        assertEquals("sudah", dataSuffixDecision("a1", "a1"))
+        assertEquals("restart", dataSuffixDecision("a1", "a2"))
+        assertTrue(debugLogSendAllowed(true, 10))
+        assertFalse(debugLogSendAllowed(false, 10))
+        assertFalse(debugLogSendAllowed(true, 0))
+        assertTrue(DEBUG_LOG_URL.startsWith("http://100."))
+    }
     @Test fun quotaParser() {
         val en = parseQuotaText("Usage 42% used. Plan: Pro. Resets at Jan 5, 2026 09:00")!!
         assertEquals(42, en.percentUsed); assertEquals(58, en.percentLeft)

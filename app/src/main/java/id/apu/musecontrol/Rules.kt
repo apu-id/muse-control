@@ -2502,3 +2502,14 @@ fun accountSections(idsPinned: List<Pair<String, Boolean>>,
         out += g to idx.map { idsPinned[it].first } }
     return out
 }
+
+/** Suffix direktori WebView sekali per proses: ""=pasang,
+ *  sama=sudah (lanjut), beda=restart proses slot. */
+fun dataSuffixDecision(installed: String, accountId: String): String =
+    when { installed.isEmpty() -> "pasang"
+        installed == accountId -> "sudah"; else -> "restart" }
+
+/** Endpoint debug tailnet-only (PC), opt-in tombol saja. */
+const val DEBUG_LOG_URL = "http://100.113.212.32:8096/muse-control-debug-log"
+fun debugLogSendAllowed(userTap: Boolean, lines: Int): Boolean =
+    userTap && lines > 0

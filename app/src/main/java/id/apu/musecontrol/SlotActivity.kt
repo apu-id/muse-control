@@ -104,6 +104,7 @@ class Slot22 : SlotActivity()
 class Slot23 : SlotActivity()
 
 open class SlotActivity : Activity() {
+    companion object { @Volatile var suffixAccountId = "" }
     private var web: WebView? = null
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
@@ -1299,10 +1300,9 @@ open class SlotActivity : Activity() {
         val prev = lastStatus
         lastStatus = value
         Events.add(this, accountId, "status", value)
-        // Mati/Captcha -> Hidup = login ulang, bisa orang lain:
-        // cache identitas lama dibuang sebelum capture baru.
-        if (value == "Hidup" && prev in listOf("Mati", "Captcha"))
-            invalidateIdentityCache("login-ulang")
+        // Flap status (Mati sesaat saat loading -> Hidup) BUKAN login
+        // ulang: invalidasi SW/cache di sini bikin halaman reload
+        // berulang. Invalidasi hanya logout beneran (onPageFinished).
     }
 
     private fun checkStatus(w: WebView) {
@@ -2052,7 +2052,25 @@ open class SlotActivity : Activity() {
         account = a
         trimDiskCache(a.id)
         // Must run before any WebView or CookieManager use in this process.
-        runCatching { WebView.setDataDirectorySuffix("acc_" + a.id) }.onFailure { AppLog.add(this, "ERROR", "slot", a.id, "direktori data gagal: ${it.javaClass.simpleName}"); finish(); return }
+        // Sekali per proses saja: activity dibuat ulang di proses slot yang
+        // sama (keluar-masuk) memanggil lagi = IllegalStateException dan
+        // finish() (bug login/refresh berulang). Akun sama = lanjut;
+        // akun beda di proses sama = bunuh proses slot, mulai bersih.
+        when (dataSuffixDecision(suffixAccountId, a.id)) {
+            "pasang" -> runCatching {
+                WebView.setDataDirectorySuffix("acc_" + a.id)
+                suffixAccountId = a.id
+            }.onFailure {
+                AppLog.add(this, "ERROR", "slot", a.id,
+                    "direktori data gagal: ${it.javaClass.simpleName}")
+                finish(); return }
+            "sudah" -> Unit
+            else -> {
+                AppLog.add(this, "WARN", "slot", a.id,
+                    "proses slot bekas akun lain, restart proses")
+                android.os.Process.killProcess(android.os.Process.myPid())
+                return }
+        }
         AppLog.add(this, "DEBUG", "slot", a.id, "proses slot siap")
         swClientFailed = !installSwClientClosed(a)
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true
@@ -3106,7 +3124,8 @@ open class SlotActivity : Activity() {
         val f = Forwarder(a,
             {
                 AppLog.add(applicationContext, "WARN", "proxy", a.id, "koneksi lewat proxy gagal: $it")
-                if (a.strict || unlockPhase != 0) runOnUiThread { probeExit() }
+                if (resumed && (a.strict || unlockPhase != 0))
+                    runOnUiThread { probeExit() }
             },
             { n ->
                 AppLog.add(applicationContext, "WARN", "proxy", a.id,
@@ -3145,6 +3164,7 @@ open class SlotActivity : Activity() {
 
     /** Strict mode: two failed probes in a row block the page. */
     private fun probeExit() {
+        if (!resumed) return // background bukan bukti exit mati
         val f = forwarder ?: return
         if (f.blocked || !probing.compareAndSet(false, true)) return
         thread {
@@ -3693,6 +3713,7 @@ open class SlotActivity : Activity() {
                         "buka slot cold selesai ${pageReadyAt - openStartedAt}ms")
                 }
                 saveWebState(view)
+                CookieManager.getInstance().flush()
                 restoreSemanticAnchor(view, url)
                 dispatchPendingRetry()
                 lastHost = Uri.parse(url).host?.lowercase() ?: ""
@@ -4035,7 +4056,6 @@ open class SlotActivity : Activity() {
                 runRetryNow()
             else handler.post(retryCountdownTick)
         }
-        forwarder?.backgroundPaused = false // resume eksplisit membuka dial
         web?.onResume()
         handler.removeCallbacks(watch); handler.postDelayed(watch, 3000)
         handler.removeCallbacks(approve); handler.postDelayed(approve, 5000)
@@ -4085,7 +4105,9 @@ open class SlotActivity : Activity() {
             web?.let { saveWebState(it) }
             CookieManager.getInstance().flush(); super.onPause(); return
         }
-        forwarder?.backgroundPaused = true // dial baru ditahan, socket tetap
+        // Dial TIDAK ditahan di background: menahan dial bikin halaman
+        // gagal koneksi lalu blockExit menghancurkan WebView (bug
+        // keluar app = login/refresh lagi). Sesi/chat tetap hidup.
         web?.let { saveWebState(it) }
         // Poll halaman berhenti, tapi deadline-check TIDAK dimatikan dan state
         // disimpan: hasil final tetap tercatat walau user pindah app/slot.

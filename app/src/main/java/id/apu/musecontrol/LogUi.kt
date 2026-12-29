@@ -109,6 +109,29 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                 }.onFailure { message = "Gagal membagikan log" }
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Bagikan") }
             TextButton({ exporter.launch("muse-control-log.txt") }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Ekspor") }
+            // Sekali tap, opt-in: kirim log teredaksi ke endpoint
+            // tailnet-only PC (Tailscale harus nyala). Gagal = pesan
+            // jujur, fallback tombol Bagikan file manual di atas.
+            TextButton({
+                if (!debugLogSendAllowed(true, shown.size)) return@TextButton
+                message = "Mengirim log debug…"
+                val payload = text(shown.takeLast(1000))
+                Thread {
+                    val ok = runCatching {
+                        val c = java.net.URL(DEBUG_LOG_URL)
+                            .openConnection() as java.net.HttpURLConnection
+                        c.requestMethod = "POST"; c.doOutput = true
+                        c.connectTimeout = 8000; c.readTimeout = 8000
+                        c.setRequestProperty("Content-Type", "text/plain")
+                        c.outputStream.use { it.write(payload.toByteArray()) }
+                        c.responseCode in 200..299
+                    }.getOrDefault(false)
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        message = if (ok) "Log debug terkirim via Tailscale"
+                            else "Gagal kirim (Tailscale nyala?), pakai Bagikan"
+                    }
+                }.start()
+            }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log debug") }
             TextButton({ confirm = true }, Modifier.heightIn(min = 48.dp)) { Text("Hapus") }
         }
         AnimatedVisibility(message.isNotEmpty()) {

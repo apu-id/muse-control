@@ -39,7 +39,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
      *  kirim HTTP GET polos ke ipinfo.io:80 lewat proxy, baca baris status
      *  respons. Dial saja tidak cukup (upstream mati di belakang WS yang
      *  hidup bisa terlihat sehat). Tanpa ubah protokol WsTunnel. Blocking. */
-    fun healthy(): Boolean = !backgroundPaused && probe(proxies[failover.active])
+    fun healthy(): Boolean = probe(proxies[failover.active])
 
     /** Klien internal (cek exit/unduhan/avatar/tes jalur) TIDAK lewat
      *  listener loopback+407: HttpURLConnection Android tidak mengirim
