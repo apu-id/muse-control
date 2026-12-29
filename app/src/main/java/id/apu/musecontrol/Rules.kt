@@ -2451,16 +2451,45 @@ fun exitConfigKey(a: Account): String = lengthPrefixed(listOf(
 const val PROXY_FAILED_LABEL = "Proxy gagal — keluar ditahan"
 fun readyHeaderLabel(alive: Int, total: Int): String {
     val siap = alive.coerceIn(0, total.coerceAtLeast(0))
-    return "$siap siap · ${total.coerceAtLeast(0) - siap} latar"
+    return "$siap siap · ${total.coerceAtLeast(0) - siap} belum siap"
 }
 fun readySliderWarning(n: Int): String? = when {
     n >= 16 -> "⚠ $n akun siap: RAM/baterai sangat boros, sistem bisa menutup akun di latar."
     n >= 10 -> "⚠ $n akun siap: RAM/baterai boros, pantau HP panas/lambat."
     else -> null
 }
-fun densityCardMinDp(padat: Boolean): Int = if (padat) 56 else 72
+fun densityCardMinDp(padat: Boolean): Int = if (padat) 54 else 70
 fun densityAvatarDp(padat: Boolean): Int = if (padat) 32 else 40
 fun accountMatchesQuery(label: String, group: String, query: String): Boolean {
     val q = query.trim()
     return q.isEmpty() || label.contains(q, true) || group.contains(q, true)
+}
+
+/** Batch .14 satu kesatuan: header jujur, slider jujur, seksi daftar. */
+fun readyCountIntersect(aliveIds: Collection<String>, accountIds: List<String>): Int =
+    accountIds.count { it in aliveIds }
+fun sliderEffectiveMax(accountCount: Int): Int =
+    minOf(SLOT_PROCESS_MAX, accountCount.coerceAtLeast(SLOT_CACHE_MIN))
+fun clampStoredCache(stored: Int, accountCount: Int): Int =
+    stored.coerceIn(SLOT_CACHE_MIN, sliderEffectiveMax(accountCount))
+/** Tinggi kartu nyata termasuk quota: Nyaman 6+48+4+6+6=70,
+ *  Padat 4+40+2+4+4=54 (≤60). Chrome home: header 56 + chip 48 +
+ *  tombol 48 + filter 48 + 4 gap 6 = 224; 6 Nyaman 6*70+5*6=450;
+ *  total 674 ≤ layar 740, muat satu layar tanpa scroll. */
+fun cardHeightDp(padat: Boolean): Int = if (padat) 54 else 70
+fun homeChromeDp(): Int = 8 + 48 + 48 + 48 + 48 + 5 * 6
+fun sixComfortableFitDp(screenDp: Int = 740): Boolean =
+    // + header seksi sticky 22dp + gap 6 (satu grup; multi-grup scroll)
+    homeChromeDp() + 28 + 6 * cardHeightDp(false) + 5 * 6 <= screenDp
+/** Seksi daftar: Disematkan di atas, sisanya per grup urutan tampil;
+ *  akun pinned tidak dobel di grupnya. */
+fun accountSections(idsPinned: List<Pair<String, Boolean>>,
+                    groups: List<String>): List<Pair<String, List<String>>> {
+    val pinned = idsPinned.filter { it.second }.map { it.first }
+    val rest = idsPinned.indices.filter { !idsPinned[it].second }
+    val out = mutableListOf<Pair<String, List<String>>>()
+    if (pinned.isNotEmpty()) out += "Disematkan" to pinned
+    rest.groupBy { groups[it] }.forEach { (g, idx) ->
+        out += g to idx.map { idsPinned[it].first } }
+    return out
 }

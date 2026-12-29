@@ -2110,16 +2110,29 @@ class RulesTest {
     }
 
     @Test fun desainDeepSeekBatch() {
-        assertEquals("3 siap · 21 latar", readyHeaderLabel(3, 24))
-        assertEquals("1 siap · 0 latar", readyHeaderLabel(9, 1))
+        assertEquals("3 siap · 21 belum siap", readyHeaderLabel(3, 24))
+        assertEquals("1 siap · 0 belum siap", readyHeaderLabel(9, 1))
         assertEquals(null, readySliderWarning(9))
         assertTrue(readySliderWarning(10)!!.contains("boros"))
         assertTrue(readySliderWarning(16)!!.contains("sangat boros"))
-        assertEquals(72, densityCardMinDp(false)); assertEquals(56, densityCardMinDp(true))
+        assertEquals(70, densityCardMinDp(false)); assertEquals(54, densityCardMinDp(true))
         assertEquals(40, densityAvatarDp(false)); assertEquals(32, densityAvatarDp(true))
         assertEquals("Proxy gagal — keluar ditahan", PROXY_FAILED_LABEL)
         assertTrue(accountMatchesQuery("muse 1", "Utama", "utama"))
         assertTrue(accountMatchesQuery("muse 1", "Utama", "MUSE"))
         assertFalse(accountMatchesQuery("muse 1", "Utama", "farm"))
+    }
+    @Test fun batch14SatuKesatuan() {
+        assertEquals(2, readyCountIntersect(setOf("a","x","b"), listOf("a","b","c")))
+        assertEquals(6, sliderEffectiveMax(6)); assertEquals(24, sliderEffectiveMax(30))
+        assertEquals(1, sliderEffectiveMax(0))
+        assertEquals(6, clampStoredCache(24, 6)); assertEquals(1, clampStoredCache(0, 6))
+        assertTrue(cardHeightDp(true) <= 60); assertTrue(sixComfortableFitDp())
+        val sec = accountSections(
+            listOf("a" to true, "b" to false, "c" to false, "d" to true),
+            listOf("Utama", "Utama", "Farm", "Farm"))
+        assertEquals(listOf("Disematkan", "Utama", "Farm"), sec.map { it.first })
+        assertEquals(listOf("a", "d"), sec[0].second)
+        assertEquals(listOf("b"), sec[1].second)
     }
 }

@@ -111,7 +111,7 @@ object UiPrefs {
  *  ditutup sengaja, tetap dihormati. State lama multi-open dimigrasi
  *  ke section valid pertama. */
 object SettingsSections {
-    val ids = listOf("keamanan", "backup", "update", "privasi")
+    val ids = listOf("keamanan", "bersama", "backup", "update", "privasi")
     val defaultOpen: Set<String> = setOf(ids.first())
     fun decode(raw: String?): Set<String> =
         if (raw == null) defaultOpen
