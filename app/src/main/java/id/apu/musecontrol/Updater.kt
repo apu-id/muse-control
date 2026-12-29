@@ -48,7 +48,7 @@ fun sha256Hex(bytes: ByteArray): String =
         .joinToString("") { "%02x".format(it) }
 
 object Updater {
-    private const val API = "https://api.github.com/repos/apute098/muse-multi/releases/latest"
+    private const val API = "https://api.github.com/repos/apute098/muse-control/releases/latest"
 
     fun currentVersion(c: Context): String =
         runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "0" }
