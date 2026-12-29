@@ -306,15 +306,24 @@ fun usageNavDelayMs(tryIndex: Int): Long = when {
     else -> -1L
 }
 /** Proxy DNS/SSL/abort: retry terbatas, error lain langsung final. */
-fun proxyRetryable(errorClass: String): Boolean =
+fun proxyRetryable(errorClass: String, message: String? = null): Boolean =
+    "background:" in message.orEmpty() ||
     errorClass in setOf("UnknownHostException", "SSLHandshakeException",
         "ConnectException", "SocketTimeoutException", "SocketException")
-fun proxyErrorLabel(errorClass: String): String = when (errorClass) {
-    "UnknownHostException" -> "DNS proxy tidak ketemu (jaringan/DNS)"
-    "SSLHandshakeException" -> "TLS proxy gagal handshake"
-    "ConnectException", "SocketException" -> "koneksi proxy terputus"
-    "SocketTimeoutException" -> "proxy timeout"
-    else -> "cek exit gagal ($errorClass)"
+fun proxyErrorLabel(errorClass: String, message: String? = null): String {
+    val m = message.orEmpty()
+    return when {
+        Regex("HTTP 407\\b").containsMatchIn(m) -> "auth proxy lokal ditolak (407)"
+        "404" in m && "ws" in m.lowercase() -> "upgrade WSS ditolak (404, token/path)"
+        "refused" in m.lowercase() || "ECONNREFUSED" in m ->
+            "koneksi proxy ditolak (refused)"
+        errorClass == "UnknownHostException" -> "DNS proxy tidak ketemu (jaringan/DNS)"
+        errorClass == "SSLHandshakeException" -> "TLS proxy gagal handshake"
+        errorClass == "SocketTimeoutException" -> "proxy timeout"
+        errorClass == "ConnectException" || errorClass == "SocketException" ->
+            "koneksi proxy terputus"
+        else -> "cek exit gagal ($errorClass)"
+    }
 }
 /** Filter log detail: level+kategori+akun+cari. Murni buat test. */
 fun logMatches(line: LogLine, level: String, category: String,

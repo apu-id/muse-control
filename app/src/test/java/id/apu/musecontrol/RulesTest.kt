@@ -2011,6 +2011,22 @@ class RulesTest {
         assertFalse(avatarCacheEntryAllowed(-1))
     }
 
+    @org.junit.Test fun exitInternalSatuJalur() {
+        // Log error spesifik, bukan IOException generik.
+        assertTrue(proxyErrorLabel("IOException", "HTTP 407").contains("407"))
+        assertTrue(proxyErrorLabel("IllegalArgumentException",
+            "ws upgrade ditolak: 404").contains("404"))
+        assertTrue(proxyErrorLabel("ConnectException",
+            "Connection refused").contains("refused"))
+        assertTrue(proxyErrorLabel("SocketTimeoutException").contains("timeout"))
+        // Chunked decoder klien internal.
+        val raw = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"
+        assertEquals("hello world", ChunkedInputStream(
+            raw.byteInputStream()).readBytes().decodeToString())
+        assertEquals("", ChunkedInputStream(
+            "0\r\n\r\n".byteInputStream()).readBytes().decodeToString())
+    }
+
     @org.junit.Test fun proxyLocalAuth() {
         fun basic(u: String, pw: String) = "Basic " +
             java.util.Base64.getEncoder()

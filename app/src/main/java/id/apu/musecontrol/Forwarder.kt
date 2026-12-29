@@ -41,6 +41,77 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
      *  hidup bisa terlihat sehat). Tanpa ubah protokol WsTunnel. Blocking. */
     fun healthy(): Boolean = !backgroundPaused && probe(proxies[failover.active])
 
+    /** Klien internal (cek exit/unduhan/avatar/tes jalur) TIDAK lewat
+     *  listener loopback+407: HttpURLConnection Android tidak mengirim
+     *  kredensial proxy dari Authenticator, jadi sejak auth .11 semua
+     *  cek exit ditolak 407 lokal sebelum dial (server nol koneksi).
+     *  Jalur ini dial upstream yang sama persis dengan WebView
+     *  (failover+probe sama), TLS ke host tujuan di atas tunnel.
+     *  Fail-closed: blocked/background = tolak, nol direct. */
+    fun httpsOpen(url: String, headers: Map<String, String> = emptyMap(),
+                  timeoutMs: Int = 30000): HttpsResponse {
+        require(!blocked) { "forwarder diblokir" }
+        require(backgroundDialAllowed(!backgroundPaused, false, false)) {
+            "background: dial ditahan sampai resume" }
+        val u = java.net.URL(url)
+        require(u.protocol == "https") { "hanya https" }
+        val host = u.host
+        val port = if (u.port > 0) u.port else 443
+        val raw = failover.run({ n -> probe(proxies[n]) },
+            { n -> dial(proxies[n], host, port) })
+        sockets.add(raw)
+        try {
+            raw.soTimeout = timeoutMs
+            require(!blocked && !backgroundPaused) { "background: dial ditahan sampai resume" }
+            val tls = javax.net.ssl.SSLSocketFactory.getDefault()
+                .createSocket(raw, host, port, true) as javax.net.ssl.SSLSocket
+            tls.soTimeout = timeoutMs
+            tls.sslParameters = tls.sslParameters.apply {
+                serverNames = listOf(javax.net.ssl.SNIHostName(host))
+                endpointIdentificationAlgorithm = "HTTPS" }
+            tls.startHandshake()
+            require(!blocked && !backgroundPaused) { "background: dial ditahan sampai resume" }
+            val path = (u.path.ifEmpty { "/" }) +
+                (u.query?.let { "?$it" } ?: "")
+            require(path.none { it <= ' ' || it == '\u007f' }) { "path tidak valid" }
+            val authority = (if (':' in host) "[$host]" else host) +
+                if (port == 443) "" else ":$port"
+            val req = StringBuilder("GET $path HTTP/1.1\r\nHost: $authority\r\n" +
+                "Connection: close\r\nAccept-Encoding: identity\r\n")
+            headers.forEach { (k, v) ->
+                require(k.matches(Regex("[A-Za-z0-9-]+")) &&
+                    v.none { it == '\r' || it == '\n' })
+                req.append("$k: $v\r\n") }
+            req.append("\r\n")
+            tls.getOutputStream().write(req.toString().toByteArray())
+            tls.getOutputStream().flush()
+            val input = java.io.BufferedInputStream(tls.getInputStream())
+            var head = readHead(input)
+            var status = head.substringBefore("\r\n").split(" ")
+                .getOrNull(1)?.toIntOrNull()
+                ?: throw java.io.IOException("respons https tidak valid")
+            while (status in 100..199 && status != 101) {
+                head = readHead(input)
+                status = head.substringBefore("\r\n").split(" ")
+                    .getOrNull(1)?.toIntOrNull()
+                    ?: throw java.io.IOException("respons https tidak valid") }
+            val map = head.lineSequence().drop(1).mapNotNull {
+                val i = it.indexOf(':')
+                if (i <= 0) null else it.substring(0, i).trim().lowercase() to
+                    it.substring(i + 1).trim() }.toMap()
+            val cl = map["content-length"]?.toLongOrNull()
+            val body: InputStream = when {
+                map["transfer-encoding"]?.contains("chunked", true) == true ->
+                    ChunkedInputStream(input)
+                cl != null -> BoundedInputStream(input, cl)
+                else -> input }
+            return HttpsResponse(status, map, body) {
+                runCatching { tls.close() }; sockets.remove(raw) }
+        } catch (e: Exception) {
+            sockets.remove(raw); runCatching { raw.close() }; throw e
+        }
+    }
+
     private fun probe(p: ProxySpec): Boolean = runCatching {
         dial(p, "ipinfo.io", 80).use { s ->
             s.soTimeout = 8000
@@ -150,7 +221,9 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         val auth = if (a.user.isEmpty()) "" else "Proxy-Authorization: Basic " +
             Base64.encodeToString("${a.user}:${a.pass}".toByteArray(), Base64.NO_WRAP) + "\r\n"
         s.getOutputStream().write("CONNECT $target HTTP/1.1\r\nHost: $target\r\n$auth\r\n".toByteArray())
-        require(readHead(s.getInputStream()).substringBefore("\r\n").split(" ")[1] == "200")
+        val st = readHead(s.getInputStream()).substringBefore("\r\n")
+            .split(" ").getOrNull(1)
+        require(st == "200") { "CONNECT upstream ditolak: HTTP $st" }
     }
 
     private fun socks(s: Socket, a: ProxySpec, host: String, port: Int) {
@@ -179,6 +252,59 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         runCatching { from.getInputStream().copyTo(to.getOutputStream()) }
         runCatching { from.close() }
         runCatching { to.close() }
+    }
+}
+
+class BoundedInputStream(private val input: InputStream,
+                         private var remaining: Long) : InputStream() {
+    override fun read(): Int {
+        val b = ByteArray(1)
+        return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 0xff }
+    override fun read(buf: ByteArray, off: Int, len: Int): Int {
+        if (remaining <= 0) return -1
+        val n = input.read(buf, off, minOf(len.toLong(), remaining).toInt())
+        if (n < 0) throw java.io.IOException("body terpotong")
+        remaining -= n; return n }
+}
+
+class HttpsResponse(val status: Int, val headers: Map<String, String>,
+                    val body: InputStream, private val onClose: () -> Unit) {
+    fun header(name: String): String? = headers[name.lowercase()]
+    fun close() = onClose()
+}
+
+/** Decoder transfer-encoding chunked minimal. */
+class ChunkedInputStream(private val input: InputStream) : InputStream() {
+    private var remaining = 0
+    private var done = false
+    private fun nextChunk(): Boolean {
+        if (done) return false
+        val line = StringBuilder()
+        while (!line.endsWith("\r\n")) {
+            val b = input.read()
+            if (b < 0) throw java.io.IOException("chunk terpotong")
+            line.append(b.toChar())
+            require(line.length < 64) { "chunk tidak valid" }
+        }
+        remaining = line.toString().trim().substringBefore(';')
+            .toIntOrNull(16)?.takeIf { it >= 0 }
+            ?: throw java.io.IOException("chunk tidak valid")
+        if (remaining == 0) { done = true; return false }
+        return true
+    }
+    override fun read(): Int {
+        val buf = ByteArray(1)
+        return if (read(buf, 0, 1) < 0) -1 else buf[0].toInt() and 0xff
+    }
+    override fun read(buf: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (remaining == 0 && !nextChunk()) return -1
+        val n = input.read(buf, off, minOf(len, remaining))
+        if (n < 0) throw java.io.IOException("chunk terpotong")
+        remaining -= n
+        if (remaining == 0) { // CRLF penutup chunk
+            input.read(); input.read() }
+        return n
     }
 }
 

@@ -10,8 +10,8 @@ android {
         applicationId = "id.apu.musecontrol"
         minSdk = 29
         targetSdk = 35
-        versionCode = 36
-        versionName = "0.7.0.0.14-beta"
+        versionCode = 37
+        versionName = "0.7.0.0.15-beta"
     }
     // Signing permanen dari secret CI (KEYSTORE_FILE hasil decode
     // KEYSTORE_B64 + KEYSTORE_PASS, alias musecontrol). Tanpa

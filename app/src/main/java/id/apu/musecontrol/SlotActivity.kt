@@ -901,27 +901,30 @@ open class SlotActivity : Activity() {
                                 gateAllows("redirect", gateGen),
                                 current.startsWith("https://")))
                             error("exit mati di tengah unduhan")
-                        val conn = if (a.type == "none")
-                            URL(current).openConnection() as HttpURLConnection
-                        else URL(current).openConnection(Proxy(Proxy.Type.HTTP,
-                            InetSocketAddress("127.0.0.1", forwarder!!.port))) as HttpURLConnection
-                        conn.instanceFollowRedirects = false
-                        conn.connectTimeout = 15000; conn.readTimeout = 60000
-                        CookieManager.getInstance().getCookie(current)?.let {
-                            conn.setRequestProperty("Cookie", it) }
-                        job.ua?.let { conn.setRequestProperty("User-Agent", it) }
-                        val code = conn.responseCode
+                        val hdrs = buildMap {
+                            CookieManager.getInstance().getCookie(current)
+                                ?.let { put("Cookie", it) }
+                            job.ua?.let { put("User-Agent", it) } }
+                        val resp = if (a.type == "none") null
+                            else forwarder!!.httpsOpen(current, hdrs, 60000)
+                        val direct = if (resp == null)
+                            (URL(current).openConnection() as HttpURLConnection)
+                                .apply { instanceFollowRedirects = false
+                                    connectTimeout = 15000; readTimeout = 60000
+                                    hdrs.forEach { (k, v) -> setRequestProperty(k, v) } }
+                            else null
+                        val code = resp?.status ?: direct!!.responseCode
                         if (code in 301..308 && code != 304) {
-                            val loc = conn.getHeaderField("Location")
+                            val loc = resp?.header("Location") ?: direct!!.getHeaderField("Location")
                                 ?: error("redirect tanpa tujuan")
-                            conn.disconnect()
+                            resp?.close(); direct?.disconnect()
                             require(++redirects <= 5) { "redirect terlalu banyak" }
                             // Redirect tetap terikat exit akun ini, https saja.
                             current = URL(URL(current), loc).toString(); continue
                         }
                         require(code in 200..299) { "HTTP $code" }
                         val name = uniqueDownloadName(rawName)
-                        val total = conn.contentLengthLong
+                        val total = resp?.header("Content-Length")?.toLongOrNull() ?: direct?.contentLengthLong ?: -1L
                         // Storage penuh disebut apa adanya sebelum nulis.
                         val free = runCatching {
                             StatFs(Environment.getExternalStorageDirectory().path)
@@ -942,8 +945,8 @@ open class SlotActivity : Activity() {
                         // Loop16 pause hanya resumable
                         // (Accept-Ranges), hysteresis anti-flap,
                         // resume izin ulang akun+generasi+gerbang.
-                        val resumable = conn.getHeaderField(
-                            "Accept-Ranges")?.contains("bytes",
+                        val resumable = (resp?.header("Accept-Ranges") ?: direct?.getHeaderField(
+                            "Accept-Ranges"))?.contains("bytes",
                             ignoreCase = true) == true
                         var dlPaused = false
                         var fgIdleSince = 0L
@@ -953,7 +956,7 @@ open class SlotActivity : Activity() {
                         var autoPausedSince = 0L
                         var agingNotified = false
                         contentResolver.openOutputStream(uri!!)?.use { out ->
-                            conn.inputStream.use { inp ->
+                            (resp?.body ?: direct!!.inputStream).use { inp ->
                                 val buf = ByteArray(64 * 1024)
                                 while (true) {
                                     if (cancel.get()) error("dibatalkan")
@@ -1104,7 +1107,7 @@ open class SlotActivity : Activity() {
                         } ?: error("folder Download tidak bisa ditulis")
                         values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
                         contentResolver.update(uri!!, values, null, null)
-                        conn.disconnect()
+                        resp?.close(); direct?.disconnect()
                         AppLog.add(applicationContext, "INFO", "unduh", job.accountId,
                             "unduhan selesai lewat exit akun ${job.label}: $name")
                         cleanupLater()
@@ -1802,13 +1805,28 @@ open class SlotActivity : Activity() {
                                     exitGateGeneration),
                                 gateAllows("avatar", avatarGen)))
                             error("gerbang-tertutup")
-                        val conn = if (account.type == "none") URL(url).openConnection()
-                            else URL(url).openConnection(Proxy(Proxy.Type.HTTP,
-                                InetSocketAddress("127.0.0.1", forwarder!!.port)))
-                        conn.connectTimeout = 15000; conn.readTimeout = 15000
-                        CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
-                        conn.getInputStream().use { input ->
-                            val bytes = input.readBytes()
+                        val hdrs = CookieManager.getInstance().getCookie(url)
+                            ?.let { mapOf("Cookie" to it) } ?: emptyMap()
+                        val resp = if (account.type == "none") null
+                            else forwarder!!.httpsOpen(url, hdrs, 15000)
+                        if (resp != null) require(resp.status in 200..299) {
+                            "HTTP ${resp.status}" }
+                        val stream = resp?.body ?: (URL(url).openConnection()
+                            as HttpURLConnection).apply {
+                            connectTimeout = 15000; readTimeout = 15000
+                            hdrs.forEach { (k, v) -> setRequestProperty(k, v) }
+                        }.inputStream
+                        val bytes = try { stream.use { input ->
+                            val buf = java.io.ByteArrayOutputStream()
+                            val chunk = ByteArray(64 * 1024)
+                            while (true) { val n = input.read(chunk)
+                                if (n < 0) break
+                                require(buf.size() + n <= 4 * 1024 * 1024) {
+                                    "avatar terlalu besar" }
+                                buf.write(chunk, 0, n) }
+                            buf.toByteArray() } }
+                        finally { resp?.close() }
+                        run {
                             // Loop8: hasil lama tidak menimpa akun baru.
                             if (!retryGatePermit("avatar", avatarKey,
                                     exitGateSingleFlightKey(accountId,
@@ -3108,21 +3126,6 @@ open class SlotActivity : Activity() {
                         check(a, current) } }
             })
         forwarder = f
-        // Klien internal (unduhan/avatar) menjawab 407 forwarder
-        // hanya untuk host+port loopback slot ini, tipe PROXY.
-        java.net.Authenticator.setDefault(object : java.net.Authenticator() {
-            override fun getPasswordAuthentication():
-                    java.net.PasswordAuthentication? {
-                val cur = forwarder ?: return null
-                return if (!cur.blocked &&
-                        requestingHost == "127.0.0.1" &&
-                        requestingPort == cur.port &&
-                        requestorType == RequestorType.PROXY)
-                    java.net.PasswordAuthentication(
-                        cur.authUser, cur.authPass.toCharArray())
-                else null
-            }
-        })
         f.start()
         AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a) + ", WebView slot ini lewat forwarder lokal akun ini")
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
@@ -3280,12 +3283,14 @@ open class SlotActivity : Activity() {
             return }
         thread {
             val result = runCatching {
-                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
-                val c = URL(IP_CHECK).openConnection(proxy)
-                c.connectTimeout = exitGateTimeoutMs()
-                c.readTimeout = exitGateTimeoutMs()
-                val o = JSONObject(c.getInputStream().bufferedReader().readText())
-                o.getString("country") + " / " + o.optString("city")
+                // Satu jalur upstream sama WebView, tanpa listener
+                // loopback 407 yang tidak dijawab HttpURLConnection.
+                val r = f.httpsOpen(IP_CHECK, timeoutMs = exitGateTimeoutMs())
+                try {
+                    require(r.status in 200..299) { "HTTP ${r.status}" }
+                    val o = JSONObject(r.body.bufferedReader().readText())
+                    o.getString("country") + " / " + o.optString("city")
+                } finally { r.close() }
             }
             runOnUiThread {
                 // Loop19 permit CAS terminal eksplisit:
@@ -3325,9 +3330,9 @@ open class SlotActivity : Activity() {
                     exitGateTimedOutGen = gateGen
                 result.exceptionOrNull()?.let { e ->
                     val cls = e.javaClass.simpleName
-                    if (proxyRetryable(cls) && attempt < 2) {
+                    if (proxyRetryable(cls, e.message) && attempt < 2) {
                         AppLog.add(this, "WARN", "proxy", a.id,
-                            "cek exit: ${proxyErrorLabel(cls)}, coba lagi ${attempt + 1}/2")
+                            "cek exit: ${proxyErrorLabel(cls, e.message)}, coba lagi ${attempt + 1}/2")
                         exitRetryAttempts = attempt + 1
                         status.text = exitGateStatusLabel(a.label,
                             exitGateState, timedOut = false,
@@ -3339,7 +3344,7 @@ open class SlotActivity : Activity() {
                         }
                         return@runOnUiThread
                     }
-                    AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${proxyErrorLabel(cls)}")
+                    AppLog.add(this, "ERROR", "proxy", a.id, "cek exit: ${proxyErrorLabel(cls, e.message)}")
                 }
                 val exit = result.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
                 lastExit = exit
