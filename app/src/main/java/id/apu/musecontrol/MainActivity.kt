@@ -1,5 +1,6 @@
 package id.apu.musecontrol
 
+import android.app.ActivityManager
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.Manifest
@@ -118,8 +119,20 @@ class MainActivity : ComponentActivity() {
         return list.toMutableList().also { java.util.Collections.swap(it, i, j) }
     }
 
+    /** DeepSeek: bersihkan kartu slot lama, proses tetap hidup. */
+    private fun cleanUpSlotTasks(mainTaskId: Int) {
+        runCatching {
+            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            am.appTasks.forEach { appTask ->
+                if (appTask.taskInfo.taskId != mainTaskId)
+                    appTask.setExcludeFromRecents(true)
+            }
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        cleanUpSlotTasks(taskId)
         locked = flag("lock").exists()
         intent?.getStringExtra("reopenAccountId")
             ?.takeIf { it.isNotBlank() }?.let { reopenAccountId = it }

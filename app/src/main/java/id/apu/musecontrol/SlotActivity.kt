@@ -1971,15 +1971,23 @@ open class SlotActivity : Activity() {
         }
     }
 
+    /** DeepSeek: cocokkan taskId persis, jangan appTasks[0]. */
+    private fun excludeTaskFromRecents() {
+        runCatching {
+            val am = getSystemService(ACTIVITY_SERVICE) as ActivityManager
+            am.appTasks.forEach { appTask ->
+                if (appTask.taskInfo.taskId == taskId)
+                    appTask.setExcludeFromRecents(true)
+            }
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        // MIUI/HyperOS Recents kadang mengabaikan
-        // excludeFromRecents manifest; paksa di runtime juga.
-        runCatching {
-            (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
-                .appTasks.firstOrNull { it.taskInfo.taskId == taskId }
-                ?.setExcludeFromRecents(true)
-        }
+        // Patch DeepSeek: HyperOS mengabaikan exclude manifest,
+        // paksa runtime berulang (onCreate/post/onResume/onPause).
+        excludeTaskFromRecents()
+        window.decorView.post { excludeTaskFromRecents() }
         cleanupLater()
         openStartedAt = System.currentTimeMillis()
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
@@ -3997,7 +4005,8 @@ open class SlotActivity : Activity() {
         super.onStop()
     }
     override fun onResume() {
-        super.onResume(); resumed = true; refreshMediaPermissions()
+        super.onResume(); excludeTaskFromRecents()
+        resumed = true; refreshMediaPermissions()
         stopBusyWatch(false)
         runCatching { getSystemService(NotificationManager::class.java)
             .cancel(doneNotifyTag(accountId), doneNotifyId(accountId)) }
@@ -4053,6 +4062,7 @@ open class SlotActivity : Activity() {
         }
     }
     override fun onPause() {
+        excludeTaskFromRecents()
         resumed = false
         if (expectingExternal) {
             // Keluar sebentar ke picker/dialog izin/pengaturan:
