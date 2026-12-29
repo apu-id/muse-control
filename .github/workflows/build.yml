@@ -11,6 +11,21 @@ jobs:
         with: { gradle-version: "8.11.1" }
       - uses: actions/cache@v4
         with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      # Keystore permanen opsional di build biasa: secret ada =
+      # tanda tangan permanen, kosong (fork/PR) = fallback debug
+      # + warning, build tetap hijau.
+      - name: Siapkan keystore permanen (opsional)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musecontrol.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/musecontrol.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret KEYSTORE_B64 kosong, APK build ini ditandatangani debug keystore."
+          fi
       - run: gradle testReleaseUnitTest assembleRelease
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
       - uses: actions/upload-artifact@v4
         with: { name: muse-control-apk, path: app/build/outputs/apk/release/*.apk }
