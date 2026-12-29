@@ -39,6 +39,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
         context.getSharedPreferences("ui_list", 0).getBoolean("log_detail", false)) }
     var version by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
+    var confirmSendLog by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var debugEndpoint by remember { mutableStateOf(
@@ -59,6 +60,35 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text(shown).toByteArray()) }
             "Log disimpan"
         }.getOrDefault("Gagal menyimpan log")
+    }
+    fun sendLog() {
+        message = "Mengirim log…"
+                            val logText = text(shown.takeLast(1000))
+                            val ver = runCatching { context.packageManager
+                                .getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+                            val payload = org.json.JSONObject()
+                                .put("version", ver)
+                                .put("device", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})")
+                                .put("log", logText).toString()
+                            val endpoint = debugEndpoint.trim()
+                            Thread {
+                                var conn: java.net.HttpURLConnection? = null
+                                val ok = runCatching {
+                                    val c = (java.net.URL(endpoint)
+                                        .openConnection() as java.net.HttpURLConnection).also { conn = it }
+                                    c.instanceFollowRedirects = false
+                                    c.requestMethod = "POST"; c.doOutput = true
+                                    c.connectTimeout = 8000; c.readTimeout = 8000
+                                    c.setRequestProperty("Content-Type", "application/json")
+                                    c.outputStream.use { it.write(payload.toByteArray()) }
+                                    c.responseCode in 200..299
+                                }.getOrDefault(false)
+                                runCatching { conn?.disconnect() }
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    message = if (ok) "Log terkirim, jadi issue GitHub"
+                                        else "Gagal kirim (backend belum siap?), pakai Ekspor"
+                                }
+                            }.start()
     }
     BackHandler { onClose() }
 
@@ -113,36 +143,10 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             TextButton({ exporter.launch("muse-control-log.txt") }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Ekspor") }
             // Default backend Vercel; endpoint bisa diganti/
             // dikosongkan user di bawah. Gagal = fallback Ekspor.
+            // Konfirmasi dulu: log masuk issue GitHub publik.
             TextButton({
-                if (debugLogSendAllowed(true, shown.size, debugEndpoint)) {
-                    message = "Mengirim log…"
-                    val logText = text(shown.takeLast(1000))
-                    val ver = runCatching { context.packageManager
-                        .getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
-                    val payload = org.json.JSONObject()
-                        .put("version", ver)
-                        .put("device", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})")
-                        .put("log", logText).toString()
-                    val endpoint = debugEndpoint.trim()
-                    Thread {
-                        var conn: java.net.HttpURLConnection? = null
-                        val ok = runCatching {
-                            val c = (java.net.URL(endpoint)
-                                .openConnection() as java.net.HttpURLConnection).also { conn = it }
-                            c.instanceFollowRedirects = false
-                            c.requestMethod = "POST"; c.doOutput = true
-                            c.connectTimeout = 8000; c.readTimeout = 8000
-                            c.setRequestProperty("Content-Type", "application/json")
-                            c.outputStream.use { it.write(payload.toByteArray()) }
-                            c.responseCode in 200..299
-                        }.getOrDefault(false)
-                        runCatching { conn?.disconnect() }
-                        android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            message = if (ok) "Log terkirim, jadi issue GitHub"
-                                else "Gagal kirim (backend belum siap?), pakai Ekspor"
-                        }
-                    }.start()
-                } else message = "Endpoint kosong, pakai Ekspor"
+                if (debugLogSendAllowed(true, shown.size, debugEndpoint)) confirmSendLog = true
+                else message = "Endpoint kosong, pakai Ekspor"
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log") }
             TextButton({
                 // Tanpa token di app: buka form issue GitHub prefilled
@@ -237,4 +241,13 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
         title = { Text(if (account.isEmpty()) "Hapus semua log?" else "Hapus log akun ini?") },
         confirmButton = { TextButton({ AppLog.clear(context, account); confirm = false; version++ }) { Text("Hapus") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Batal") } })
+
+    if (confirmSendLog) AlertDialog(onDismissRequest = { confirmSendLog = false },
+        title = { Text("Kirim log?") },
+        text = { Text("Endpoint: ${debugEndpoint.trim()}\n\n" +
+            "Versi app, device, dan maks. 1000 baris log teredaksi akan " +
+            "dikirim dan jadi issue GitHub publik. Jangan kirim kalau log " +
+            "masih memuat data pribadi.") },
+        confirmButton = { TextButton({ confirmSendLog = false; sendLog() }) { Text("Kirim") } },
+        dismissButton = { TextButton({ confirmSendLog = false }) { Text("Batal") } })
 }
