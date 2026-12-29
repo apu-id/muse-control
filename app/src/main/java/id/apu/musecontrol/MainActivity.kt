@@ -450,13 +450,13 @@ class MainActivity : ComponentActivity() {
                             "pengaturan")
                         updateSettingsFocus else updateBannerFocus
                     val landed = runCatching {
-                        openerFocus.requestFocus() }
+                        openerFocus.requestFocus(); true }
                         .getOrDefault(false) ||
                         runCatching {
-                            updateBannerFocus.requestFocus() }
+                            updateBannerFocus.requestFocus(); true }
                             .getOrDefault(false) ||
                         runCatching {
-                            updateMsgFocus.requestFocus() }
+                            updateMsgFocus.requestFocus(); true }
                             .getOrDefault(false)
                     // Umumkan sesudah mendarat: liveRegion
                     // updateMsg polite sekali, landed dicatat
