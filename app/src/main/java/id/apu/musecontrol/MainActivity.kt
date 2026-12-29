@@ -693,7 +693,7 @@ class MainActivity : ComponentActivity() {
                         lowestQuota?.second?.checkedAt
                             ?.takeIf { it > 0 }?.let {
                                 dataAgeLabel(
-                                    System.currentTimeMillis() - it) }))
+                                    System.currentTimeMillis() - it) })))
                     if (lastMessage.isNotEmpty())
                         Text(plainUiText(persistentStatusOneLine(lastMessage)))
                     if (list.isNotEmpty()) OutlinedButton(
