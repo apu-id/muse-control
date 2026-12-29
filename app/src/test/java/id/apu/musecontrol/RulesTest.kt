@@ -2010,4 +2010,40 @@ class RulesTest {
             AVATAR_DECODE_MAX_ENTRIES))
         assertFalse(avatarCacheEntryAllowed(-1))
     }
+
+    @org.junit.Test fun proxyLocalAuth() {
+        fun basic(u: String, pw: String) = "Basic " +
+            java.util.Base64.getEncoder()
+                .encodeToString("$u:$pw".toByteArray())
+        // Kredensial benar lolos, salah/kosong/rusak ditolak.
+        assertTrue(proxyCredentialsMatch(
+            basic("musecontrol", "rahasia-acak"), "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            basic("musecontrol", "salah"), "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            basic("lain", "rahasia-acak"), "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(null, "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch("", "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            "Basic !!!bukan-base64!!!", "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            "Bearer abc", "musecontrol", "rahasia-acak"))
+        // Parsing header dari head CONNECT + HTTP biasa.
+        val head = "CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\n" +
+            "Proxy-Authorization: " + basic("musecontrol", "x") + "\r\n\r\n"
+        assertEquals(basic("musecontrol", "x"), proxyAuthorizationValue(head))
+        assertEquals(null, proxyAuthorizationValue(
+            "GET http://contoh.id/ HTTP/1.1\r\nHost: contoh.id\r\n\r\n"))
+        assertEquals(null, proxyAuthorizationValue(
+            "CONNECT a:443 HTTP/1.1\r\nProxy-Authorization: \r\n\r\n"))
+        // Jawaban WebView hanya host loopback + realm port persis.
+        assertTrue(proxyAuthAnswerAllowed(
+            "127.0.0.1", proxyAuthRealm(54321), 54321))
+        assertFalse(proxyAuthAnswerAllowed(
+            "127.0.0.1", proxyAuthRealm(54322), 54321))
+        assertFalse(proxyAuthAnswerAllowed(
+            "muse.ai", proxyAuthRealm(54321), 54321))
+        assertFalse(proxyAuthAnswerAllowed(null, null, 54321))
+        assertFalse(proxyAuthAnswerAllowed("127.0.0.1", null, 54321))
+    }
 }

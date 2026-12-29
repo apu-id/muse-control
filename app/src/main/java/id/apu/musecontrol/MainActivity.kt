@@ -1250,17 +1250,21 @@ class MainActivity : ComponentActivity() {
                             progress = { updateProgress.coerceIn(0f, 1f) },
                             Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ checkUpdate(manual = true) }, enabled = !updateBusy) { Text("Cek update") }
+                        OutlinedButton({ checkUpdate(manual = true) }, enabled = !updateBusy,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Text("Cek update", maxLines = 1) }
                         if (release != null) Button({ downloadUpdate("pengaturan") }, enabled = !updateBusy,
-                            modifier = Modifier.focusRequester(updateSettingsFocus)) { Text("Unduh & install") }
-                        if (updateBusy && updateProgress >= 0f)
-                            OutlinedButton({ requestUpdateCancel() },
-                                Modifier.heightIn(min = 48.dp),
-                                enabled = !updateCancelRequested) {
-                                Text(if (updateCancelRequested)
-                                    updaterCancelRequestedLabel()
-                                    else updaterCancelLabel()) }
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                .focusRequester(updateSettingsFocus)) {
+                            Text("Unduh & install", maxLines = 1) }
                     }
+                    if (updateBusy && updateProgress >= 0f)
+                        OutlinedButton({ requestUpdateCancel() },
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            enabled = !updateCancelRequested) {
+                            Text(if (updateCancelRequested)
+                                updaterCancelRequestedLabel()
+                                else updaterCancelLabel(), maxLines = 1) }
                     }
                     CollapsibleSection("Privasi & izin",
                         subtitle = "${events.count { it[2] == "approve" }} log auto-approve",

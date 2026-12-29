@@ -13,7 +13,29 @@ android {
         versionCode = 32
         versionName = "0.7.0.0.10-beta"
     }
-    buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
+    // Signing permanen dari secret CI (KEYSTORE_FILE hasil decode
+    // KEYSTORE_B64 + KEYSTORE_PASS, alias musecontrol). Tanpa
+    // secret (fork/PR lokal) fallback debug; workflow release
+    // gagal duluan kalau secret kosong, jadi rilis resmi tidak
+    // pernah diam-diam bertanda debug.
+    signingConfigs {
+        val ksFile = System.getenv("KEYSTORE_FILE")
+        val ksPass = System.getenv("KEYSTORE_PASS")
+        if (!ksFile.isNullOrBlank() && !ksPass.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksFile)
+                storePassword = ksPass
+                keyAlias = "musecontrol"
+                keyPassword = ksPass
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

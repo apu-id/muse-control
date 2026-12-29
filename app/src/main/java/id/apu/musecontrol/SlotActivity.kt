@@ -21,6 +21,7 @@ import android.webkit.WebView
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
+import android.webkit.HttpAuthHandler
 import android.webkit.WebChromeClient
 import android.webkit.PermissionRequest
 import android.webkit.GeolocationPermissions
@@ -3061,6 +3062,21 @@ open class SlotActivity : Activity() {
                         check(a, current) } }
             })
         forwarder = f
+        // Klien internal (unduhan/avatar) menjawab 407 forwarder
+        // hanya untuk host+port loopback slot ini, tipe PROXY.
+        java.net.Authenticator.setDefault(object : java.net.Authenticator() {
+            override fun getPasswordAuthentication():
+                    java.net.PasswordAuthentication? {
+                val cur = forwarder ?: return null
+                return if (!cur.blocked &&
+                        requestingHost == "127.0.0.1" &&
+                        requestingPort == cur.port &&
+                        requestorType == RequestorType.PROXY)
+                    java.net.PasswordAuthentication(
+                        cur.authUser, cur.authPass.toCharArray())
+                else null
+            }
+        })
         f.start()
         AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a) + ", WebView slot ini lewat forwarder lokal akun ini")
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
@@ -3471,6 +3487,17 @@ open class SlotActivity : Activity() {
                     .show()
                 return true
             }
+            override fun onReceivedHttpAuthRequest(view: WebView,
+                    handler: HttpAuthHandler, host: String, realm: String) {
+                // Hanya tantangan forwarder lokal slot ini yang
+                // dijawab; host/realm lain dibatalkan, kredensial
+                // acak forwarder tidak bocor ke situs/proxy lain.
+                val f = forwarder
+                if (f != null && !f.blocked &&
+                        proxyAuthAnswerAllowed(host, realm, f.port))
+                    handler.proceed(f.authUser, f.authPass)
+                else handler.cancel()
+            }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 // Subresource gagal (gambar/script) bukan sesi putus:
                 // jangan sentuh halaman/chat yang sedang jalan.
@@ -3645,7 +3672,8 @@ open class SlotActivity : Activity() {
                 java.net.Socket("127.0.0.1", f.port).use { sock ->
                     sock.soTimeout = 8000
                     sock.getOutputStream().write(
-                        "CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\n\r\n"
+                        ("CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\n" +
+                            f.proxyAuthorizationHeader() + "\r\n")
                             .toByteArray())
                     sock.getInputStream().read(ByteArray(256))
                 }

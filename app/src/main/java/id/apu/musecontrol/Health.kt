@@ -166,7 +166,20 @@ object PathTest {
         }
         // Proxied: hanya lewat Forwarder akun itu (fail-closed, tidak direct).
         val f = Forwarder(a)
+        val prevAuth = java.net.Authenticator.getDefault()
         return try {
+            // Jawab 407 hanya forwarder tes ini (host+port persis),
+            // authenticator sebelumnya dipulihkan sesudahnya.
+            java.net.Authenticator.setDefault(object : java.net.Authenticator() {
+                override fun getPasswordAuthentication():
+                        java.net.PasswordAuthentication? =
+                    if (requestingHost == "127.0.0.1" &&
+                            requestingPort == f.port &&
+                            requestorType == RequestorType.PROXY)
+                        java.net.PasswordAuthentication(
+                            f.authUser, f.authPass.toCharArray())
+                    else null
+            })
             f.start()
             val exit = runCatching {
                 val proxy = java.net.Proxy(java.net.Proxy.Type.HTTP,
@@ -176,7 +189,10 @@ object PathTest {
                 parseExitJson(conn.getInputStream().bufferedReader().readText())
             }.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
             finish(c, a, exit)
-        } finally { f.close() }
+        } finally {
+            java.net.Authenticator.setDefault(prevAuth)
+            f.close()
+        }
     }
 
     private fun finish(c: Context, a: Account, exit: String?): String {
