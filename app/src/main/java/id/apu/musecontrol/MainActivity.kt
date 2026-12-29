@@ -73,6 +73,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.util.UUID
 
+@OptIn(ExperimentalFoundationApi::class)
 class MainActivity : ComponentActivity() {
     private var locked by mutableStateOf(false)
     private var tick by mutableIntStateOf(0)
@@ -1532,7 +1533,6 @@ class MainActivity : ComponentActivity() {
                     rest.takeIf { it.isNotEmpty() }?.let { "Terakhir dipakai" to it })
             } else accountSections(shown.map { it.id to it.pinned },
                 shown.map { it.group })
-            @OptIn(ExperimentalFoundationApi::class)
             LazyColumn(state = mainScroll,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
