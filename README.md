@@ -101,8 +101,8 @@ riwayat versi di [`CHANGELOG.md`](CHANGELOG.md). Kontribusi:
 
 ## Lisensi
 
-Belum ada file lisensi; anggap semua hak dilindungi sampai lisensi
-ditambahkan.
+[MIT](LICENSE) — bebas dipakai, dimodifikasi, dan disebarluaskan,
+asal pemberitahuan copyright tetap dicantumkan.
 
 ---
 
