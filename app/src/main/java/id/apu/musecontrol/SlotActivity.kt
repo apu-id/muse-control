@@ -2607,6 +2607,7 @@ open class SlotActivity : Activity() {
     }
     @Volatile private var loadingStartedAt = 0L
     @Volatile private var loadingFinished = true
+    @Volatile private var pageLoading = false
     private val loadingTimeout = Runnable {
         if (skeletonTimedOut(loadingStartedAt,
                 android.os.SystemClock.elapsedRealtime(), loadingFinished)) {
@@ -2682,34 +2683,72 @@ open class SlotActivity : Activity() {
         lastDisconnectMsg = null
         disconnectBannerView?.visibility = android.view.View.GONE
     }
+    /** Finder composer terverifikasi: hanya textarea /
+     *  contenteditable terlihat, tidak disabled/readonly,
+     *  bukan field login/search/email/code, tidak di form
+     *  ber-password, dan (hint composer ATAU satu-satunya
+     *  kandidat terlihat di URL chat). activeElement body/
+     *  div halaman TIDAK pernah diambil (dump halaman). */
+    private val composerFinderJs =
+        "(function(){var els=document.querySelectorAll(" +
+        "'textarea,[contenteditable=\"true\"]," +
+        "[contenteditable=\"plaintext-only\"]');" +
+        "var ok=[];for(var i=0;i<els.length;i++){var e=els[i];" +
+        "if(e.disabled||e.readOnly)continue;" +
+        "var r=e.getBoundingClientRect();" +
+        "if(r.width<80||r.height<16)continue;" +
+        "var st=getComputedStyle(e);" +
+        "if(st.display=='none'||st.visibility=='hidden')continue;" +
+        "var lab=((e.placeholder||'')+' '+" +
+        "(e.getAttribute('aria-label')||'')+' '+(e.name||'')+' '+" +
+        "(e.id||'')+' '+(e.getAttribute('data-testid')||''))" +
+        ".toLowerCase();" +
+        "if(/password|e-?mail|search|log ?in|sign ?in|otp|username|verification code/.test(lab))continue;" +
+        "var f=e.closest?e.closest('form'):null;" +
+        "if(f&&f.querySelector('input[type=password]'))continue;" +
+        "e.__mcHint=/message|chat|prompt|ask|type|write|reply|pesan|ketik|composer/.test(lab);" +
+        "ok.push(e)}" +
+        "var act=document.activeElement;" +
+        "for(var j=0;j<ok.length;j++)if(ok[j]===act&&(ok[j].__mcHint||ok.length==1))return ok[j];" +
+        "for(var k=0;k<ok.length;k++)if(ok[k].__mcHint)return ok[k];" +
+        "return ok.length==1?ok[0]:null})()"
     /** Ketikan composer disimpan per akun (file app privat),
-     *  dipulihkan hanya kalau composer kosong: putus/reload/
-     *  renderer mati tidak menghapus ketikan, tidak menimpa
-     *  ketikan baru, tidak kebawa akun lain. */
+     *  hanya URL chat; login/auth/error dilewati total. */
     private fun captureDraft(w: WebView) {
+        if (!draftChatUrl(w.url)) return
         runCatching { w.evaluateJavascript(
-            "(function(){var e=document.activeElement;" +
-            "var t=(e&&(e.value||e.innerText))||'';" +
-            "if(!t){var c=document.querySelector('textarea,[contenteditable=true]');" +
-            "t=c?(c.value||c.innerText||''):''}return t})()") { v ->
+            "(function(){var c=$composerFinderJs;" +
+            "if(!c)return'';var t=('value' in c?c.value:c.innerText)||'';" +
+            "return t.slice(-$DRAFT_CAP)})()") { v ->
             val text = runCatching { org.json.JSONTokener(v).nextValue() as? String }
                 .getOrNull().orEmpty()
-            if (text.isNotBlank()) {
+            if (text.isNotBlank() && draftChatUrl(w.url)) {
                 val capped = draftCapped(text)
                 val f = File(filesDir, "draft_$accountId")
                 val chatKey = w.url.orEmpty().substringBefore('?')
-                val bound = "v3\t$accountId\t${System.currentTimeMillis()}\t$chatKey\n$capped"
+                val bound = "v4\t$accountId\t${System.currentTimeMillis()}\t$chatKey\n$capped"
                 Thread { runCatching { f.writeText(bound) } }.start()
             }
         } }
     }
     private fun restoreDraft(w: WebView) {
+        // Restore hanya URL chat; di auth/error draf utuh
+        // menunggu, tidak disisipkan ke field login.
+        if (!draftChatUrl(w.url)) return
         val f = File(filesDir, "draft_$accountId")
         if (!f.exists()) return
         val raw = runCatching { f.readText() }.getOrDefault("")
         if (raw.isBlank()) return
+        if (draftContaminated(raw)) {
+            // Draf lama tercemar dibersihkan sekali, tidak
+            // dipulihkan/ditampilkan berulang.
+            runCatching { f.delete() }
+            AppLog.add(applicationContext, "INFO", "halaman",
+                accountId, "draf lama tercemar dibersihkan")
+            return
+        }
         var text = raw; var savedAt = 0L
-        if (raw.startsWith("v3\t")) {
+        if (raw.startsWith("v3\t") || raw.startsWith("v4\t")) {
             val head = raw.substringBefore('\n').split("\t", limit = 4)
             text = raw.substringAfter('\n', "")
             savedAt = head.getOrNull(2)?.toLongOrNull() ?: 0L
@@ -2728,7 +2767,7 @@ open class SlotActivity : Activity() {
             "HH:mm", java.util.Locale.US).format(java.util.Date(savedAt))
             else "sebelumnya"
         runCatching { w.evaluateJavascript(
-            "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "(function(){var c=$composerFinderJs;" +
             "if(!c)return'none';var cur=c.value||c.innerText||'';" +
             "if(cur.trim())return'isi';" +
             "if('value' in c){c.value=$quoted}else{c.innerText=$quoted}" +
@@ -2783,13 +2822,13 @@ open class SlotActivity : Activity() {
         pendingDraft = "" // ketuk kedua tidak menyisipkan ganda
         val quoted = org.json.JSONObject.quote(draftText)
         val js = if (mode == "ganti")
-            "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "(function(){var c=$composerFinderJs;" +
             "if(!c)return'';var cur=c.value||c.innerText||'';" +
             "if('value' in c){c.value=$quoted}else{c.innerText=$quoted}" +
             "c.dispatchEvent(new Event('input',{bubbles:true}));c.focus();" +
             "try{var e=(c.value||c.innerText||'').length;c.setSelectionRange(e,e)}catch(x){}return cur})()"
         else
-            "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "(function(){var c=$composerFinderJs;" +
             "if(!c)return'';var cur=c.value||c.innerText||'';" +
             "var at=(typeof c.selectionStart=='number')?c.selectionStart:cur.length;" +
             "var d=$quoted;var next=cur.slice(0,at)+d+cur.slice(at);" +
@@ -2830,7 +2869,7 @@ open class SlotActivity : Activity() {
         if (draftUndoKind == "buang") {
             pendingDraft = draftUndoText
             pendingDraftChat = draftUndoChat
-            val bound = "v3\t$accountId\t${System.currentTimeMillis()}" +
+            val bound = "v4\t$accountId\t${System.currentTimeMillis()}" +
                 "\t$draftUndoChat\n$draftUndoText"
             Thread { runCatching {
                 File(filesDir, "draft_$accountId").writeText(bound) } }
@@ -2841,7 +2880,7 @@ open class SlotActivity : Activity() {
         } else if (draftUndoKind == "ganti" || draftUndoKind == "sisip") {
             val quoted = org.json.JSONObject.quote(draftUndoText)
             runCatching { w.evaluateJavascript(
-                "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+                "(function(){var c=$composerFinderJs;" +
                 "if(!c)return;if('value' in c){c.value=$quoted}" +
                 "else{c.innerText=$quoted}" +
                 "c.dispatchEvent(new Event('input',{bubbles:true}));c.focus()})()",
@@ -3581,12 +3620,13 @@ open class SlotActivity : Activity() {
                 // Subresource gagal (gambar/script) bukan sesi putus:
                 // jangan sentuh halaman/chat yang sedang jalan.
                 if (!request.isForMainFrame) return
+                pageLoading = false
                 val cause = webErrorCause(error.errorCode)
                 AppLog.add(applicationContext, "ERROR", "halaman", accountId,
                     "halaman utama gagal dimuat akun $accountLabel: $cause " +
                     "(kode ${error.errorCode}), sesi/cookie tidak disentuh, " +
                     "tidak dimuat ulang otomatis")
-                captureDraft(view); saveWebState(view)
+                saveWebState(view)
                 val kind = disconnectKind(networkUp(), account.type != "none",
                     lastExit != null, 0, lastStatus.ifEmpty { null })
                 loadingCause = when (kind) {
@@ -3606,7 +3646,7 @@ open class SlotActivity : Activity() {
                         lastExit != null, response.statusCode,
                         lastStatus.ifEmpty { null })
                     if (kind == "sesi" || kind == "server" || kind == "ditolak") {
-                        captureDraft(view); showDisconnect(kind)
+                        showDisconnect(kind)
                         showLoading(disconnectBanner(accountLabel, kind, lastStatusLine()))
                         loadingActions?.visibility = android.view.View.VISIBLE
                         loadingRetry?.visibility = android.view.View.VISIBLE
@@ -3661,10 +3701,12 @@ open class SlotActivity : Activity() {
                 return true
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                pageLoading = true
                 lastHost = Uri.parse(url).host?.lowercase() ?: lastHost
                 showLoading("Memuat halaman ${a.label}…")
             }
             override fun onPageFinished(view: WebView, url: String) {
+                pageLoading = false
                 // Logout/ganti exit: instance WebView lama dihancurkan,
                 // jangan tampilkan sesi/akun lama berkedip.
                 if (isLogoutPath(url)) {
@@ -3868,6 +3910,9 @@ open class SlotActivity : Activity() {
     /** Simpan state/scroll/URL per akun (file di data app, tanpa isi
      *  halaman/cookie): renderer mati tidak mulai dari nol. */
     private fun saveWebState(w: WebView) {
+        // State auth/error/loading jangan menimpa state chat
+        // bagus: dipulihkan nanti = refresh login berulang.
+        if (!webStateRestoreAllowed(w.url, pageLoading)) return
         captureDraft(w)
         runCatching {
             val bundle = Bundle()
@@ -3950,6 +3995,17 @@ open class SlotActivity : Activity() {
         val stateFile = File(filesDir, "webstate_$accountId")
         val posFile = File(filesDir, "webpos_$accountId")
         if (!stateFile.exists()) return false
+        val savedUrl = runCatching {
+            if (posFile.exists()) posFile.readLines().getOrNull(0)
+            else null }.getOrNull()
+        if (!webStateRestoreAllowed(savedUrl, pageLoading)) {
+            // State tersimpan auth/error/loading/tak terverifikasi:
+            // buang, cold HOME sekali, jangan refresh pulihkan.
+            stateFile.delete(); posFile.delete()
+            AppLog.add(applicationContext, "WARN", "halaman", accountId,
+                "webstate bukan chat/loading dibuang, cold")
+            return false
+        }
         return runCatching {
             val parcel = android.os.Parcel.obtain()
             val bytes = stateFile.readBytes()

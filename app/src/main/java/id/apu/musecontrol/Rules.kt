@@ -1205,10 +1205,53 @@ fun hwAccelMode(rendererCrashes: Int): String =
  *  pesan berubah; putus-nyambung sebab sama diam. */
 fun disconnectBannerChanged(prev: String?, next: String): Boolean =
     prev != next
-/** Draft cap: ketikan panjang dipotong ekornya tetap utuh
- *  bagian akhir; lampiran tidak ikut. */
-fun draftCapped(text: String, cap: Int = 20000): String =
+/** Draft cap kecil: composer chat, bukan dump halaman.
+ *  Ketikan lebih panjang dipotong, ekor tetap utuh. */
+const val DRAFT_CAP = 2000
+fun draftCapped(text: String, cap: Int = DRAFT_CAP): String =
     if (text.length <= cap) text else text.takeLast(cap)
+/** URL chat muse.ai saja buat capture/restore draf + state:
+ *  login/auth/error/settings dll ditolak (segmen utuh, bukan
+ *  substring chat). Host lain (Meta/FB login) juga ditolak. */
+fun draftChatUrl(url: String?): Boolean {
+    val u = url.orEmpty().trim()
+    if (!u.startsWith("https://")) return false
+    val rest = u.removePrefix("https://")
+    val host = rest.substringBefore('/').substringBefore('?')
+        .substringBefore('#').substringBefore(':').lowercase()
+    if (host != "muse.ai" && !host.endsWith(".muse.ai")) return false
+    val path = rest.substringAfter('/', "")
+        .substringBefore('?').substringBefore('#').lowercase()
+    val blocked = setOf("login", "signin", "sign-in", "signup",
+        "sign-up", "auth", "oauth", "callback", "logout",
+        "signout", "sign-out", "error", "captcha", "verify",
+        "verification", "checkpoint", "challenge", "password",
+        "settings", "profile", "usage", "billing", "help",
+        "account", "accounts", "privacy", "terms")
+    if (path.split('/').any { it in blocked }) return false
+    val query = u.substringAfter('?', "").substringBefore('#').lowercase()
+    if (query.split('&').any {
+            it.startsWith("error=") || it.startsWith("error_code=") })
+        return false
+    return true
+}
+/** Draf lama tercemar: format tanpa header v3/v4, isi lewat
+ *  cap kecil (dump halaman era cap 20000), atau terikat URL
+ *  bukan chat (login/auth/error) = buang, jangan dipulihkan. */
+fun draftContaminated(raw: String): Boolean {
+    if (raw.isBlank()) return false
+    if (!raw.startsWith("v3\t") && !raw.startsWith("v4\t")) return true
+    val head = raw.substringBefore('\n').split("\t", limit = 4)
+    val text = raw.substringAfter('\n', "")
+    if (head.size < 4 || head[1].isBlank()) return true
+    if (text.length > DRAFT_CAP) return true
+    return !draftChatUrl(head[3])
+}
+/** Pulihkan webstate hanya URL chat tersimpan + tidak sedang
+ *  loading: state auth/error/loading dipulihkan = refresh
+ *  login berulang. Ragu = cold HOME sekali. */
+fun webStateRestoreAllowed(savedUrl: String?, loading: Boolean): Boolean =
+    !loading && draftChatUrl(savedUrl)
 /** Renderer crash loop: sesudah 3x berhenti buat-ulang otomatis,
  *  tampilkan jalan keluar manual (bukan hitam berkedip). */
 fun rendererRecreateAllowed(crashes: Int): Boolean = crashes <= 3

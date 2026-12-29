@@ -2167,4 +2167,32 @@ class RulesTest {
         assertEquals(listOf("a", "d"), sec[0].second)
         assertEquals(listOf("b"), sec[1].second)
     }
+
+    @org.junit.Test fun draftComposerChatSajaCapKecilBersih() {
+        assertTrue(draftChatUrl("https://muse.ai/"))
+        assertTrue(draftChatUrl("https://muse.ai/chat/abc"))
+        assertFalse(draftChatUrl("https://muse.ai/login"))
+        assertFalse(draftChatUrl("https://muse.ai/auth/callback"))
+        assertFalse(draftChatUrl("https://www.facebook.com/login"))
+        assertFalse(draftChatUrl("https://muse.ai/chat/abc?error=1"))
+        assertFalse(draftChatUrl("https://muse.ai/settings"))
+        assertFalse(draftChatUrl(null))
+        assertEquals(2000, DRAFT_CAP)
+        assertEquals(2000, draftCapped("x".repeat(5000)).length)
+        // Tercemar: format lama, dump lewat cap, ikatan auth.
+        assertTrue(draftContaminated("dump halaman lama"))
+        assertTrue(draftContaminated(
+            "v3\tacc\t1\thttps://muse.ai/chat/a\n" + "x".repeat(2001)))
+        assertTrue(draftContaminated(
+            "v3\tacc\t1\thttps://muse.ai/login\nhalo"))
+        assertFalse(draftContaminated(
+            "v4\tacc\t1\thttps://muse.ai/chat/a\nhalo"))
+        assertFalse(draftContaminated(
+            "v3\tacc\t1\thttps://muse.ai/chat/a\nhalo"))
+        // State auth/loading tidak dipulihkan.
+        assertTrue(webStateRestoreAllowed("https://muse.ai/chat/a", false))
+        assertFalse(webStateRestoreAllowed("https://muse.ai/chat/a", true))
+        assertFalse(webStateRestoreAllowed("https://muse.ai/login", false))
+        assertFalse(webStateRestoreAllowed(null, false))
+    }
 }
