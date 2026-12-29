@@ -13,12 +13,22 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
-      # Signing masih debug keystore dari cache. Keystore permanen perlu dibuat
-      # dan disimpan sebagai secret sebelum rilis publik stabil; tanpa itu,
-      # cache hilang = kunci berganti = APK tidak bisa menimpa yang lama.
-      - uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      # Rilis resmi WAJIB keystore permanen dari secret; kosong =
+      # gagal jelas di sini, bukan diam-diam tanda debug.
+      - name: Siapkan keystore permanen (wajib)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ]; then
+            echo "::error::Secret KEYSTORE_B64/KEYSTORE_PASS kosong. Isi dulu di Settings > Secrets and variables > Actions (lihat README bagian Signing rilis)."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musecontrol.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/musecontrol.jks" >> "$GITHUB_ENV"
       - run: gradle testReleaseUnitTest assembleRelease
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
       - name: Siapkan APK + checksum
         run: |
           mkdir -p dist

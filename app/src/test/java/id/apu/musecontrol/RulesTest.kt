@@ -128,7 +128,7 @@ class RulesTest {
 
     @Test fun denyWords() {
         val deny = Regex(DENY, RegexOption.IGNORE_CASE)
-        assertTrue(deny.containsMatchIn("Run shell command"))
+        assertFalse(deny.containsMatchIn("Run shell command"))
         assertTrue(deny.containsMatchIn("Hapus file"))
     }
 
@@ -2009,5 +2009,103 @@ class RulesTest {
         assertFalse(avatarCacheEntryAllowed(
             AVATAR_DECODE_MAX_ENTRIES))
         assertFalse(avatarCacheEntryAllowed(-1))
+    }
+
+    @org.junit.Test fun proxyLocalAuth() {
+        fun basic(u: String, pw: String) = "Basic " +
+            java.util.Base64.getEncoder()
+                .encodeToString("$u:$pw".toByteArray())
+        // Kredensial benar lolos, salah/kosong/rusak ditolak.
+        assertTrue(proxyCredentialsMatch(
+            basic("musecontrol", "rahasia-acak"), "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            basic("musecontrol", "salah"), "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            basic("lain", "rahasia-acak"), "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(null, "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch("", "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            "Basic !!!bukan-base64!!!", "musecontrol", "rahasia-acak"))
+        assertFalse(proxyCredentialsMatch(
+            "Bearer abc", "musecontrol", "rahasia-acak"))
+        // Parsing header dari head CONNECT + HTTP biasa.
+        val head = "CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\n" +
+            "Proxy-Authorization: " + basic("musecontrol", "x") + "\r\n\r\n"
+        assertEquals(basic("musecontrol", "x"), proxyAuthorizationValue(head))
+        assertEquals(null, proxyAuthorizationValue(
+            "GET http://contoh.id/ HTTP/1.1\r\nHost: contoh.id\r\n\r\n"))
+        assertEquals(null, proxyAuthorizationValue(
+            "CONNECT a:443 HTTP/1.1\r\nProxy-Authorization: \r\n\r\n"))
+        // Jawaban WebView hanya host loopback + realm port persis.
+        assertTrue(proxyAuthAnswerAllowed(
+            "127.0.0.1", proxyAuthRealm(54321), 54321))
+        assertFalse(proxyAuthAnswerAllowed(
+            "127.0.0.1", proxyAuthRealm(54322), 54321))
+        assertFalse(proxyAuthAnswerAllowed(
+            "muse.ai", proxyAuthRealm(54321), 54321))
+        assertFalse(proxyAuthAnswerAllowed(null, null, 54321))
+        assertFalse(proxyAuthAnswerAllowed("127.0.0.1", null, 54321))
+    }
+
+    @org.junit.Test fun sharedExitMode() {
+        val own = Account("a1", "muse 1", "wss", "jp.contoh", 443,
+            pass = "tok-own", backup = "wss://cad.contoh/ws?k=x",
+            strict = false, path = "/ws")
+        val shared = Account("__shared__", "Bersama", "socks5",
+            "sg.contoh", 1080, user = "u", pass = "p",
+            backup = "http://cad2.contoh:8080", strict = true)
+        // Mati: exit sendiri utuh.
+        assertEquals(own, effectiveAccount(own, false, shared))
+        assertEquals("exit sendiri", exitModeLabel(false))
+        // Nyala: override utama+cadangan, identitas akun tetap.
+        val eff = effectiveAccount(own, true, shared)
+        assertEquals("a1", eff.id); assertEquals("muse 1", eff.label)
+        assertEquals("socks5", eff.type); assertEquals("sg.contoh", eff.host)
+        assertEquals(1080, eff.port)
+        assertEquals("http://cad2.contoh:8080", eff.backup)
+        assertTrue(eff.strict)
+        assertEquals("exit bersama", exitModeLabel(true))
+        // Nyala tapi belum diatur: ditahan, bukan internet biasa.
+        val held = effectiveAccount(own, true, null)
+        assertTrue(held.type != "none"); assertTrue(held.strict)
+        assertEquals("", held.host)
+        // Fingerprint exit berubah saat mode/exit bersama berubah.
+        assertTrue(exitConfigKey(own) != exitConfigKey(eff))
+        val shared2 = shared.copy(host = "id.contoh")
+        assertTrue(exitConfigKey(eff) !=
+            exitConfigKey(effectiveAccount(own, true, shared2)))
+        assertEquals(exitConfigKey(eff),
+            exitConfigKey(effectiveAccount(own, true, shared)))
+    }
+
+    @org.junit.Test fun autoApproveRules() {
+        // Semantik OR: global semua, per-akun itu saja.
+        assertTrue(autoApproveEffective(true, false))
+        assertTrue(autoApproveEffective(false, true))
+        assertTrue(autoApproveEffective(true, true))
+        assertFalse(autoApproveEffective(false, false))
+        // Varian tombol nyata boleh, always/forever tidak.
+        for (t in listOf("Approve", "Allow", "Setujui", "Izinkan",
+                "Approve once", "Allow once", "Setujui sekali",
+                "Izinkan sekali", "Approve & run", "allow and run"))
+            assertTrue(t, approveButtonAllowed(t))
+        for (t in listOf("Always allow", "Allow always",
+                "Approve forever", "Deny", "Cancel", "Approve all"))
+            assertFalse(t, approveButtonAllowed(t))
+        // Deny sempit: run/shell/mcp/email boleh, keras ditolak.
+        assertEquals(null, approveDenyWord(
+            "Run shell command via MCP to read email"))
+        assertEquals("pay", approveDenyWord("Pay invoice now"))
+        assertEquals("hapus", approveDenyWord("Hapus file ini"))
+        assertEquals("send", approveDenyWord("Send email to team"))
+        assertEquals("token", approveDenyWord("Share the token"))
+        // approveJs memuat varian + deny sempit, tanpa shell/mcp.
+        val js = approveJs()
+        assertTrue(js.contains("once")); assertTrue(js.contains("sekali"))
+        assertFalse(js.contains("shell")); assertFalse(js.contains("mcp"))
+        // Alasan skip terparse dari hasil evaluateJavascript.
+        assertEquals("deny:pay", approveSkipReason("\"skip:deny:pay\""))
+        assertEquals(null, approveSkipReason("\"clicked\""))
+        assertEquals(null, approveSkipReason(null))
     }
 }

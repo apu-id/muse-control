@@ -77,10 +77,9 @@ object Slots {
      *  tidak dianggap cache-hit. Nilai proxy tidak disimpan. */
     private fun fingerprint(context: Context, a: Account): String =
         java.security.MessageDigest.getInstance("SHA-256")
-            .digest(listOf(AppLog.identitySalt(context), a.id,
-                a.type, a.host, a.port.toString(), a.user, a.pass,
-                a.path, a.backup, a.strict.toString())
-                .let { lengthPrefixed(it) }.toByteArray())
+            .digest(lengthPrefixed(listOf(
+                AppLog.identitySalt(context), a.id,
+                exitConfigKey(a))).toByteArray())
             .joinToString("") { "%02x".format(it) }
     private fun persistAssignments(context: Context) {
         // Satu transaksi: tulis tmp lalu rename, file tidak
@@ -130,8 +129,12 @@ object Slots {
             capDesired = -1; capDesiredSince = 0L; capAllowed = -1
             generations.clear()
             bootAtElapsed = android.os.SystemClock.elapsedRealtime()
+            // Reconcile pakai exit efektif: ganti mode/exit
+            // bersama saat proses utama mati = fp beda = slot
+            // lama tidak pulih sebagai cache-hit.
             val accounts = runCatching { Store(context).load() }
                 .getOrDefault(emptyList())
+                .map { SharedExit.effective(context, it) }
             appCtx = context.applicationContext
             // Format: slot -> {id, fp}. Format lama (id polos
             // tanpa fp) tidak dipercaya: fp kosong = tidak pulih.
@@ -416,6 +419,7 @@ object Slots {
                            userTap: Boolean) {
         // Proses utama restart: pulihkan assignment slot yang masih hidup.
         cleanBootIfNeeded(context)
+        val a = SharedExit.effective(context, a)
         val data = a.copy(quota = "", reset = "", group = "", pinned = false).json().toString()
         val same = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == a.id }
         var slot = same?.key
@@ -467,7 +471,8 @@ object Slots {
             .putExtra("prevAccountLabel", prev?.label ?: "")
             .putExtra("slotIndex", slot)
             .putExtra("slotGeneration", generations[slot] ?: 0)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         if (!reuse) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
         // Stagger cold beruntun anti stampede proses/proxy/cache;
         // cache-hit langsung. Panas/baterai kualitatif ikut log.

@@ -8,6 +8,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
 import kotlin.concurrent.thread
 
 /** Loopback CONNECT proxy that only ever dials the upstream proxy (fail-closed). */
@@ -22,6 +24,16 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
      *  socket hidup tidak diputus; resume eksplisit membuka lagi. */
     @Volatile var backgroundPaused = false
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+    /** Kredensial acak per instance: app lain di HP yang menemukan
+     *  port loopback ini tidak bisa memakai exit akun ini.
+     *  Tidak disimpan persisten, tidak masuk log. */
+    val authUser: String = "musecontrol"
+    val authPass: String = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(it) }
+    val authRealm: String get() = proxyAuthRealm(port)
+    fun proxyAuthorizationHeader(): String = "Proxy-Authorization: Basic " +
+        java.util.Base64.getEncoder()
+            .encodeToString("$authUser:$authPass".toByteArray()) + "\r\n"
 
     /** Probe sehat = tunnel benar-benar meneruskan DAN data balik terbaca:
      *  kirim HTTP GET polos ke ipinfo.io:80 lewat proxy, baca baris status
@@ -71,7 +83,20 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             require(!blocked)
             require(backgroundDialAllowed(!backgroundPaused, false, false)) {
                 "background: dial ditahan sampai resume" }
-            val head = readHead(client.getInputStream()).substringBefore("\r\n").split(" ")
+            val rawHead = readHead(client.getInputStream())
+            // Tanpa/salah kredensial: 407, exit tidak disentuh.
+            // Berlaku CONNECT maupun HTTP biasa.
+            if (!proxyCredentialsMatch(
+                    proxyAuthorizationValue(rawHead), authUser, authPass)) {
+                client.getOutputStream().write(
+                    ("HTTP/1.1 407 Proxy Authentication Required\r\n" +
+                        "Proxy-Authenticate: Basic realm=\"$authRealm\"\r\n" +
+                        "Proxy-Connection: close\r\n" +
+                        "Content-Length: 0\r\n\r\n").toByteArray())
+                runCatching { client.close() }
+                return
+            }
+            val head = rawHead.substringBefore("\r\n").split(" ")
             // Plain HTTP is refused; only HTTPS tunnels are allowed.
             require(head[0] == "CONNECT")
             val host = head[1].substringBeforeLast(":").removePrefix("[").removeSuffix("]")
@@ -85,7 +110,8 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             thread(isDaemon = true) { pipe(s, client) }
             pipe(client, s)
         } catch (e: Exception) {
-            onError(e.javaClass.simpleName + (e.message?.let { ": " + it.replace(Regex("k=[^&\\s]+"), "k=***") } ?: ""))
+            onError(e.javaClass.simpleName + (e.message?.let { ": " + it.replace(Regex("k=[^&\\s]+"), "k=***")
+                .replace(Regex("(?i)(proxy-authorization:\\s*basic\\s+)\\S+"), "$1***") } ?: ""))
             runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray()) }
             runCatching { client.close() }
             runCatching { up?.close() }
@@ -159,3 +185,30 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
 /** Baris status HTTP dari probe health. Murni buat unit test. */
 fun probeResponseOk(statusLine: String): Boolean =
     Regex("^HTTP/1\\.[01] \\d{3}").containsMatchIn(statusLine.trim())
+
+/** Realm mengikat tantangan auth ke port forwarder ini, karena
+ *  onReceivedHttpAuthRequest hanya memberi host+realm (tanpa port). */
+fun proxyAuthRealm(port: Int): String = "musecontrol-$port"
+
+/** WebView hanya boleh menjawab tantangan dari forwarder lokal
+ *  slot ini persis (host loopback + realm port yang sama);
+ *  tantangan situs/proxy lain tidak dijawab kredensial ini. */
+fun proxyAuthAnswerAllowed(host: String?, realm: String?, port: Int): Boolean =
+    host == "127.0.0.1" && realm == proxyAuthRealm(port)
+
+/** Nilai header Proxy-Authorization dari head request, atau null. */
+fun proxyAuthorizationValue(head: String): String? =
+    head.lineSequence().drop(1)
+        .firstOrNull { it.startsWith("Proxy-Authorization:", ignoreCase = true) }
+        ?.substringAfter(":")?.trim()?.ifEmpty { null }
+
+/** Cek Basic base64 user:pass, perbandingan konstan-waktu. Murni. */
+fun proxyCredentialsMatch(headerValue: String?, user: String, pass: String): Boolean {
+    val v = headerValue?.trim() ?: return false
+    if (!v.startsWith("Basic ", ignoreCase = true)) return false
+    val decoded = runCatching {
+        String(java.util.Base64.getDecoder().decode(v.substring(6).trim()))
+    }.getOrNull() ?: return false
+    return MessageDigest.isEqual(
+        decoded.toByteArray(), "$user:$pass".toByteArray())
+}

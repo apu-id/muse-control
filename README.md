@@ -66,9 +66,10 @@ termasuk di issue repo ini.
   kendali app; login bisa kena checkpoint seperti browser biasa.
 - Kuota hanya terbaca sesudah halaman Settings → Usage akun itu dibuka.
 - Status sesi dibaca dari halaman; tidak ada cek massal.
-- APK masih ditandatangani **debug keystore** dari GitHub Actions. Kalau
-  kuncinya berganti, APK baru tidak bisa menimpa yang lama — ekspor dulu
-  sebelum uninstall. Kunci permanen direncanakan sebelum versi stabil.
+- APK rilis sampai v0.7.0.0.10-beta ditandatangani **debug keystore**
+  dari GitHub Actions. Rilis berikutnya memakai keystore permanen
+  (lihat Signing rilis): karena signature berganti, APK baru tidak bisa
+  menimpa yang lama — ekspor dulu, uninstall sekali, lalu install baru.
 - Auto-approve mati secara bawaan; pahami risikonya sebelum menyalakan.
 
 ## Proxy (opsional)
@@ -82,6 +83,10 @@ tetap konsisten; ganti jalur di tengah jalan bisa memicu checkpoint.
   gagal**; akun berproxy tidak pernah jatuh ke IP langsung.
 - Format: `wss://host/ws?k=token`, `socks5://user:pass@host:port`, atau
   `http://host:port`. Token disimpan terenkripsi di HP.
+- **Mode exit bersama** (Pengaturan → Jalur internet bersama): satu exit
+  utama+cadangan dipakai semua akun, meng-override exit per akun selama
+  nyala. Matikan = balik ke exit per akun yang tersimpan. Exit bersama
+  mati = semua akun ditahan, tidak jatuh ke internet biasa.
 - **Tes jalur** di kartu mengecek negara/kota jalur keluar akun itu tanpa
   login atau mengirim apa pun.
 
@@ -95,6 +100,35 @@ Push ke GitHub → tab **Actions** → unduh artifact `muse-control-apk`.
 Rilis dibuat workflow saat tag `v*` di-push: APK + `.sha256` naik ke
 GitHub Release otomatis. Lokal: JDK 17 + Gradle 8.11.1,
 `gradle testReleaseUnitTest assembleRelease`.
+
+### Signing rilis (keystore permanen)
+
+Workflow rilis menandatangani APK dengan keystore permanen dari GitHub
+Secrets dan **gagal** kalau secret-nya kosong. Build biasa (termasuk
+fork/PR) tanpa secret tetap jalan dengan debug keystore + warning.
+
+Pemilik repo menyiapkan sekali:
+
+1. Buat keystore (JDK 17, di komputer sendiri — jangan commit file ini):
+
+   ```sh
+   keytool -genkeypair -v -keystore musecontrol.jks -alias musecontrol \
+     -keyalg RSA -keysize 2048 -validity 10000
+   ```
+
+   Pakai password kuat yang sama untuk store dan key (workflow memakai
+   satu password untuk keduanya). Jangan pakai password contoh dari
+   internet/dokumentasi mana pun.
+2. Encode base64: `base64 -w0 musecontrol.jks` (macOS: `base64 -i musecontrol.jks`).
+3. Di GitHub repo → Settings → Secrets and variables → Actions, isi:
+   `KEYSTORE_B64` = hasil base64, `KEYSTORE_PASS` = password keystore.
+4. Simpan backup `musecontrol.jks` + password-nya di tempat aman
+   (password manager / penyimpanan terenkripsi). Hilang = tidak bisa
+   update APK yang sudah terpasang, selamanya.
+
+Catatan migrasi: rilis pertama bertanda keystore permanen tidak bisa
+menimpa APK lama bertanda debug. Pengguna ekspor dulu dari dalam app,
+uninstall sekali, install APK baru, lalu impor lagi.
 
 ## Dokumentasi internal
 

@@ -91,3 +91,33 @@ class Store(context: Context) {
         prefs.edit().putString("data", sealText(JSONArray(list.map { it.json() }).toString())).commit()
     }
 }
+
+/** Exit bersama: satu proxy utama+cadangan buat semua akun.
+ *  Tersimpan terenkripsi sama seperti akun; exit per akun
+ *  tidak disentuh, matikan mode = balik ke exit per akun. */
+object SharedExit {
+    fun load(context: Context): Pair<Boolean, Account?> {
+        val prefs = context.getSharedPreferences("accounts",
+            Context.MODE_PRIVATE)
+        val on = prefs.getBoolean("shared_exit_on", false)
+        val raw = prefs.getString("shared_exit", null)
+        val shared = raw?.let {
+            runCatching {
+                Account.from(JSONObject(Store(context).openText(it)))
+            }.getOrNull()
+        }
+        return on to shared
+    }
+    fun save(context: Context, on: Boolean, shared: Account?) {
+        val e = context.getSharedPreferences("accounts",
+            Context.MODE_PRIVATE).edit()
+            .putBoolean("shared_exit_on", on)
+        if (shared != null) e.putString("shared_exit",
+            Store(context).sealText(shared.json().toString()))
+        e.commit()
+    }
+    fun effective(context: Context, a: Account): Account {
+        val (on, shared) = load(context)
+        return effectiveAccount(a, on, shared)
+    }
+}

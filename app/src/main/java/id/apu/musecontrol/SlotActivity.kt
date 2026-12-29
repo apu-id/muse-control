@@ -21,6 +21,7 @@ import android.webkit.WebView
 import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
+import android.webkit.HttpAuthHandler
 import android.webkit.WebChromeClient
 import android.webkit.PermissionRequest
 import android.webkit.GeolocationPermissions
@@ -208,14 +209,40 @@ open class SlotActivity : Activity() {
     }
     companion object { private val downloadSlots = Semaphore(2) }
 
+    private var lastApproveSkipLogAt = 0L
+    private var lastApproveSkipReason = ""
+    /** Poll auto-approve jalan selama slot/proses hidup, termasuk
+     *  latar (akun tidak dibuka tetap bisa approve). Berhenti saat
+     *  destroy/logout; toggle off = poll ringan tanpa klik.
+     *  Interval latar lebih renggang anti boros. */
     private val approve = object : Runnable {
         override fun run() {
-            val w = web ?: return
-            val on = File(filesDir, "auto_on").exists() && File(filesDir, "auto_$accountId").exists()
-            if (on && onMuse(w.url)) w.evaluateJavascript(approveJs()) {
-                if (it == "true") Events.add(this@SlotActivity, accountId, "approve", accountLabel)
-            }
-            handler.postDelayed(this, Random.nextLong(4000, 9000))
+            if (isDestroyed || !identityValid) return
+            val w = web
+            val on = autoApproveEffective(
+                File(filesDir, "auto_on").exists(),
+                File(filesDir, "auto_$accountId").exists())
+            if (on && w != null && onMuse(w.url))
+                w.evaluateJavascript(approveJs()) { raw ->
+                    if (raw == "\"clicked\"")
+                        Events.add(this@SlotActivity, accountId,
+                            "approve", accountLabel)
+                    else approveSkipReason(raw)?.let { reason ->
+                        // Diagnostik teredaksi anti spam: alasan
+                        // sama maksimal sekali per 5 menit.
+                        val now = System.currentTimeMillis()
+                        if (reason != lastApproveSkipReason ||
+                                now - lastApproveSkipLogAt > 300_000) {
+                            lastApproveSkipReason = reason
+                            lastApproveSkipLogAt = now
+                            AppLog.add(applicationContext, "WARN",
+                                "approve", accountId,
+                                "kartu approval dilewati: $reason")
+                        }
+                    }
+                }
+            handler.postDelayed(this,
+                if (resumed) Random.nextLong(4000, 9000) else 15_000)
         }
     }
 
@@ -1200,6 +1227,7 @@ open class SlotActivity : Activity() {
         }
         if (!identityChangeInvalidates(event)) return
         identityValid = false
+        handler.removeCallbacks(approve)
         // Loop18 logout/ganti identitas: antre retry lama
         // dibuang, download berpesan, latar diam.
         if (pendingRetryChannels.isNotEmpty()) {
@@ -1949,8 +1977,10 @@ open class SlotActivity : Activity() {
         openStartedAt = System.currentTimeMillis()
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
         // Read the stored account, so a task restored from Recents never uses an outdated proxy.
-        val a = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
-        if (a == null) { finish(); return }
+        val stored = runCatching { Store(this).load().firstOrNull { it.id == requested.id } }.getOrNull()
+        if (stored == null) { finish(); return }
+        // Exit efektif (mode bersama meng-override per akun).
+        val a = SharedExit.effective(this, stored)
         unlockMode = intent.getBooleanExtra("unlock", false)
         usageMode = intent.getBooleanExtra("usage", false)
         avatarForceRefresh = intent.getBooleanExtra("refreshAvatar", false)
@@ -3022,6 +3052,8 @@ open class SlotActivity : Activity() {
     }
     private fun connect(a: Account, useExitCache: Boolean = false) {
         identityValid = true
+        handler.removeCallbacks(approve)
+        handler.postDelayed(approve, 5000)
         // Generasi baru tiap verifikasi: respons lama dibuang,
         // semua jalur menunggu pintu yang sama (single-flight).
         exitGateGeneration++
@@ -3061,6 +3093,21 @@ open class SlotActivity : Activity() {
                         check(a, current) } }
             })
         forwarder = f
+        // Klien internal (unduhan/avatar) menjawab 407 forwarder
+        // hanya untuk host+port loopback slot ini, tipe PROXY.
+        java.net.Authenticator.setDefault(object : java.net.Authenticator() {
+            override fun getPasswordAuthentication():
+                    java.net.PasswordAuthentication? {
+                val cur = forwarder ?: return null
+                return if (!cur.blocked &&
+                        requestingHost == "127.0.0.1" &&
+                        requestingPort == cur.port &&
+                        requestorType == RequestorType.PROXY)
+                    java.net.PasswordAuthentication(
+                        cur.authUser, cur.authPass.toCharArray())
+                else null
+            }
+        })
         f.start()
         AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a) + ", WebView slot ini lewat forwarder lokal akun ini")
         val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:${f.port}").build()
@@ -3471,6 +3518,17 @@ open class SlotActivity : Activity() {
                     .show()
                 return true
             }
+            override fun onReceivedHttpAuthRequest(view: WebView,
+                    handler: HttpAuthHandler, host: String, realm: String) {
+                // Hanya tantangan forwarder lokal slot ini yang
+                // dijawab; host/realm lain dibatalkan, kredensial
+                // acak forwarder tidak bocor ke situs/proxy lain.
+                val f = forwarder
+                if (f != null && !f.blocked &&
+                        proxyAuthAnswerAllowed(host, realm, f.port))
+                    handler.proceed(f.authUser, f.authPass)
+                else handler.cancel()
+            }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 // Subresource gagal (gambar/script) bukan sesi putus:
                 // jangan sentuh halaman/chat yang sedang jalan.
@@ -3645,7 +3703,8 @@ open class SlotActivity : Activity() {
                 java.net.Socket("127.0.0.1", f.port).use { sock ->
                     sock.soTimeout = 8000
                     sock.getOutputStream().write(
-                        "CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\n\r\n"
+                        ("CONNECT muse.ai:443 HTTP/1.1\r\nHost: muse.ai:443\r\n" +
+                            f.proxyAuthorizationHeader() + "\r\n")
                             .toByteArray())
                     sock.getInputStream().read(ByteArray(256))
                 }
@@ -3999,7 +4058,7 @@ open class SlotActivity : Activity() {
             // WebView); yang dibiarkan hidup cuma halaman/koneksi.
             handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry)
             handler.removeCallbacks(usageNav); handler.removeCallbacks(health)
-            handler.removeCallbacks(watch); handler.removeCallbacks(approve)
+            handler.removeCallbacks(watch)
             handler.removeCallbacks(busyWatch); busyWatchActive = false
             web?.let { saveWebState(it) }
             CookieManager.getInstance().flush(); super.onPause(); return
@@ -4011,7 +4070,7 @@ open class SlotActivity : Activity() {
         unlockSave(); scheduleUnlockDeadline()
         handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry); handler.removeCallbacks(usageNav)
         handler.removeCallbacks(health); handler.removeCallbacks(watch)
-        handler.removeCallbacks(approve)
+        // Auto-approve tetap poll di latar (interval renggang).
         // Background: polling berat berhenti, media pause, tapi
         // halaman slot hidup TIDAK dibekukan (cache agresif +
         // deteksi selesai). Watch avatar khusus jalan kalau sibuk.
