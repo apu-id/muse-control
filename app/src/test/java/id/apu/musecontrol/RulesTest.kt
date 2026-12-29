@@ -2108,4 +2108,18 @@ class RulesTest {
         assertEquals(null, approveSkipReason("\"clicked\""))
         assertEquals(null, approveSkipReason(null))
     }
+
+    @Test fun desainDeepSeekBatch() {
+        assertEquals("3 siap · 21 latar", readyHeaderLabel(3, 24))
+        assertEquals("0 siap · 1 latar", readyHeaderLabel(9, 1))
+        assertEquals(null, readySliderWarning(9))
+        assertTrue(readySliderWarning(10)!!.contains("boros"))
+        assertTrue(readySliderWarning(16)!!.contains("sangat boros"))
+        assertEquals(72, densityCardMinDp(false)); assertEquals(56, densityCardMinDp(true))
+        assertEquals(40, densityAvatarDp(false)); assertEquals(32, densityAvatarDp(true))
+        assertEquals("Proxy gagal — keluar ditahan", PROXY_FAILED_LABEL)
+        assertTrue(accountMatchesQuery("muse 1", "Utama", "utama"))
+        assertTrue(accountMatchesQuery("muse 1", "Utama", "MUSE"))
+        assertFalse(accountMatchesQuery("muse 1", "Utama", "farm"))
+    }
 }

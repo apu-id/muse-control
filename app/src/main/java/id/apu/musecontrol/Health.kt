@@ -98,6 +98,11 @@ object UiPrefs {
     fun saveAutoBannerDismissed(c: Context, signature: String) {
         prefs(c).edit().putString("auto_banner_dismissed", signature).apply()
     }
+    /** Density daftar DeepSeek: false=Nyaman, true=Padat. */
+    fun loadPadat(c: Context): Boolean = prefs(c).getBoolean("density_padat", false)
+    fun savePadat(c: Context, padat: Boolean) {
+        prefs(c).edit().putBoolean("density_padat", padat).apply()
+    }
 }
 
 /** Accordion page Pengaturan: SATU section terbuka, buka satu tutup

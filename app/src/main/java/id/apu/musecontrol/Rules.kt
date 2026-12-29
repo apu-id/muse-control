@@ -2446,3 +2446,21 @@ fun exitModeLabel(sharedOn: Boolean): String =
 fun exitConfigKey(a: Account): String = lengthPrefixed(listOf(
     a.type, a.host, a.port.toString(), a.user, a.pass, a.path,
     a.backup, a.strict.toString()))
+
+/** Desain DeepSeek 29 Des 2026, adaptasi state existing. */
+const val PROXY_FAILED_LABEL = "Proxy gagal — keluar ditahan"
+fun readyHeaderLabel(alive: Int, total: Int): String {
+    val siap = alive.coerceIn(0, total.coerceAtLeast(0))
+    return "$siap siap · ${total.coerceAtLeast(0) - siap} latar"
+}
+fun readySliderWarning(n: Int): String? = when {
+    n >= 16 -> "⚠ $n akun siap: RAM/baterai sangat boros, sistem bisa menutup akun di latar."
+    n >= 10 -> "⚠ $n akun siap: RAM/baterai boros, pantau HP panas/lambat."
+    else -> null
+}
+fun densityCardMinDp(padat: Boolean): Int = if (padat) 56 else 72
+fun densityAvatarDp(padat: Boolean): Int = if (padat) 32 else 40
+fun accountMatchesQuery(label: String, group: String, query: String): Boolean {
+    val q = query.trim()
+    return q.isEmpty() || label.contains(q, true) || group.contains(q, true)
+}

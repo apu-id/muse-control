@@ -208,6 +208,7 @@ class MainActivity : ComponentActivity() {
         // Cari ciut default (anti-scroll HP): buka via chip 🔍,
         // query tersimpan tetap tampil sebagai field.
         var searchOpen by rememberSaveable { mutableStateOf(savedUi.query.isNotEmpty()) }
+        var padat by rememberSaveable { mutableStateOf(UiPrefs.loadPadat(this@MainActivity)) }
         var filter by rememberSaveable { mutableStateOf(savedUi.filter) }
         val cookies = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null && cookieFor.isNotEmpty()) message = runCatching {
@@ -568,7 +569,7 @@ class MainActivity : ComponentActivity() {
         val activeId = list.maxByOrNull { Recent.at(this@MainActivity, it.id) }
             ?.takeIf { Recent.at(this@MainActivity, it.id) > 0 }?.id
         val shown = list.filter { (filter == "Semua" || it.group == filter) &&
-                it.label.contains(query.trim(), ignoreCase = true) &&
+                accountMatchesQuery(it.label, it.group, query) &&
                 (statusFilter == null || statuses[it.id] == statusFilter ||
                     (statusFilter == "Belum dicek" &&
                         statuses[it.id] !in listOf("Hidup", "Mati", "Captcha"))) }
@@ -642,7 +643,7 @@ class MainActivity : ComponentActivity() {
                 Column(Modifier.weight(1f)) {
                     Text("Muse Control", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${list.size} akun · ${list.count { statuses[it.id] == "Hidup" }} tersambung · v$currentVer",
+                    Text("${list.size} akun · ${readyHeaderLabel(Slots.aliveIds().size, list.size)} · v$currentVer",
                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1058,7 +1059,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = Space.md, vertical = Space.sm),
                         verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    val sliderMax = Slots.effectiveMax(this@MainActivity, list.size)
+                    val sliderMax = SLOT_PROCESS_MAX // skala DeepSeek 0-24, nilai efektif min 1
                     var pendingCacheMax by remember { mutableStateOf<Int?>(null) }
                     var undoCacheMax by remember { mutableStateOf<Int?>(null) }
                     var undoPinId by remember { mutableStateOf<String?>(null) }
@@ -1172,9 +1173,16 @@ class MainActivity : ComponentActivity() {
                                 .semantics { contentDescription = "Tambah akun siap" },
                             contentPadding = PaddingValues(0.dp)) { Text("+") }
                     }
+                    readySliderWarning(cacheMax)?.let { warn ->
+                        Text(warn, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = warn })
+                    }
                     Row(Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("1", style = MaterialTheme.typography.bodySmall,
+                        Text("0", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("$sliderMax", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1450,6 +1458,13 @@ class MainActivity : ComponentActivity() {
                         Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
                             .semantics { contentDescription = "Tutup cari" }) { Text("✕") } },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    McChip(text = "Nyaman", selected = !padat, onClick = {
+                        padat = false; UiPrefs.savePadat(this@MainActivity, false) })
+                    McChip(text = "Padat", selected = padat, onClick = {
+                        padat = true; UiPrefs.savePadat(this@MainActivity, true) })
+                }
                 // Banner gantikan baris filter sementara: chrome tetap,
                 // daftar tidak lompat. Banner sendiri di atas (48dp).
                 val bannerActive = message.isNotEmpty() || release != null ||
@@ -1577,7 +1592,7 @@ class MainActivity : ComponentActivity() {
                         Recent.mark(this@MainActivity, a.id)
                         Slots.open(this@MainActivity, a) } },
                     interactionSource = cardInteraction,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = densityCardMinDp(padat).dp)
                     .onGloballyPositioned { c ->
                         cardOffsets[a.id] =
                             c.positionInParent().y.toInt() }
@@ -1615,7 +1630,7 @@ class MainActivity : ComponentActivity() {
                         (unlockLast?.let { ", " + plainUiText(unlockLabel(it[3])) + " " + it[0] } ?: "") },
                     shape = RoundedCornerShape(CardRadius),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    colors = CardDefaults.cardColors(containerColor = if (exit?.get(3) in listOf("proxy gagal", "diblokir")) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer),
                     border = androidx.compose.foundation.BorderStroke(
                         if (cardPressed || cardFocused ||
                             a.id == highlightAccountId) 2.dp else 1.dp,
@@ -1658,7 +1673,7 @@ class MainActivity : ComponentActivity() {
                             AccountAvatar(a.label, status?.get(3), a.id,
                                 avatarBmp, avatarAnim,
                                 remember(a.id, tick) { Avatars.videoFile(this@MainActivity, a.id) },
-                                animate = cardVisible, size = 44.dp)
+                                animate = cardVisible, size = densityAvatarDp(padat).dp)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 // Status teks saja: Online/Offline/Captcha
                                 // + jam, warna di teks status, tanpa dot.
@@ -1703,7 +1718,9 @@ class MainActivity : ComponentActivity() {
                                             .background(MaterialTheme.colorScheme.errorContainer)
                                             .padding(horizontal = 8.dp),
                                         contentAlignment = Alignment.CenterStart) {
-                                        Text("⏳ " + (plainCardState ?:
+                                        Text(if (exit?.get(3) in listOf("proxy gagal", "diblokir"))
+                                                PROXY_FAILED_LABEL
+                                            else "⏳ " + (plainCardState ?:
                                                 "menunggu giliran"),
                                             style = MaterialTheme.typography.bodySmall
                                                 .copy(fontFeatureSettings = "tnum"),
