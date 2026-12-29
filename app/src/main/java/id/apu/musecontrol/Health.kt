@@ -155,18 +155,14 @@ object AntiScrollLayout {
 /** Tes proxy per akun: cek exit saja, tanpa login/kirim apa pun. Blocking. */
 object PathTest {
     fun run(c: Context, a: Account): String {
-        if (a.type == "none") {
-            if (a.strict) {
-                Events.add(c, a.id, "exit", "diblokir")
-                AppLog.add(c, "WARN", "proxy", a.id, "tes proxy ditolak: tanpa proxy mode ketat")
-                return "Tes proxy ${a.label}: ditolak, tanpa proxy mode ketat"
-            }
-            val exit = runCatching {
-                val conn = java.net.URL("https://ipinfo.io/json").openConnection()
-                conn.connectTimeout = 15000; conn.readTimeout = 15000
-                parseExitJson(conn.getInputStream().bufferedReader().readText())
-            }.getOrNull()
-            return finish(c, a, exit?.let { "$it (tanpa proxy)" })
+        if (pathTestRoute(a.type, a.strict) != "proxy") {
+            // Loop12: direct tidak dijalankan, tidak dicatat
+            // sebagai bukti exit, nol request IP asli.
+            AppLog.add(c, "WARN", "proxy", a.id,
+                "tes jalur langsung ditahan, bukan bukti exit akun")
+            return if (a.strict)
+                "Tes proxy ${a.label}: ditolak, tanpa proxy mode ketat"
+            else pathTestSummaryLabel(a.label, "tidak-dijalankan")
         }
         // Proxied: hanya lewat Forwarder akun itu (fail-closed, tidak direct).
         val f = Forwarder(a)
@@ -185,9 +181,12 @@ object PathTest {
 
     private fun finish(c: Context, a: Account, exit: String?): String {
         Events.add(c, a.id, "exit", exit ?: "proxy gagal")
+        // Loop11 log rute teredaksi: exit/IP/host tidak masuk log.
         AppLog.add(c, if (exit == null) "ERROR" else "INFO", "proxy", a.id,
-            if (exit == null) "tes proxy gagal" else "tes proxy exit $exit")
-        return if (exit == null) "Tes proxy ${a.label}: proxy gagal, tidak fallback direct"
-            else "Tes proxy ${a.label}: exit $exit"
+            routeLogLabel("tes proxy", exit != null))
+        // Loop13 ringkasan tanpa IP/rute/exit (exit tetap di
+        // Events kartu, bukan di ringkasan salin/TalkBack).
+        return pathTestSummaryLabel(a.label,
+            if (exit == null) "gagal" else "lolos")
     }
 }

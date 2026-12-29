@@ -51,6 +51,10 @@ fun skeleton(context: Context, accountLabel: String = "",
     val box = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding((20 * d).toInt(), (24 * d).toInt(), (20 * d).toInt(), 0)
+        // Loop6: satu simpul TalkBack (nama+sebab), anak visual
+        // saja; Kembali/Coba lagi tetap tombol terpisah 48dp.
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = skeletonGateNodeLabel(accountLabel, statusLine)
     }
     if (accountLabel.isNotBlank()) {
         val head = LinearLayout(context).apply {
@@ -97,6 +101,9 @@ fun skeleton(context: Context, accountLabel: String = "",
         box.addView(bar, LinearLayout.LayoutParams((width * d).toInt(), (height * d).toInt())
             .apply { bottomMargin = (16 * d).toInt() })
     }
+    for (i in 0 until box.childCount) box.getChildAt(i)
+        .importantForAccessibility =
+        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     val anim = ObjectAnimator.ofFloat(box, View.ALPHA, 1f, 0.4f).apply {
         duration = 800
         repeatMode = ValueAnimator.REVERSE

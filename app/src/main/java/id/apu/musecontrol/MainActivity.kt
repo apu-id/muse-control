@@ -30,6 +30,7 @@ import java.time.LocalDate
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +52,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -258,6 +260,14 @@ class MainActivity : ComponentActivity() {
             lastTap[key] = now; return true
         }
         var pathBusy by remember { mutableStateOf(setOf<String>()) }
+        // Loop14 hasil PathTest baris sendiri 48dp (bukan
+        // banner pesan 1 baris kepotong, bukan slot kartu).
+        var pathResult by remember { mutableStateOf("") }
+        var pathOpenerId by remember { mutableStateOf<String?>(null) }
+        val pathResultFocus = remember { FocusRequester() }
+        LaunchedEffect(pathResult) {
+            if (pathResult.isNotEmpty())
+                runCatching { pathResultFocus.requestFocus() } }
         // Penanda generasi: respons lama tidak menimpa data baru.
         val pathGen = remember { mutableMapOf<String, Long>() }
         fun testPath(a: Account) {
@@ -265,14 +275,17 @@ class MainActivity : ComponentActivity() {
             val gen = (pathGen[a.id] ?: 0L) + 1
             pathGen[a.id] = gen
             pathBusy = pathBusy + a.id
-            notice(a, "Tes proxy jalan…")
+            pathOpenerId = a.id
+            notice(a, if (a.type == "none")
+                "Tes jalur langsung tidak dijalankan"
+                else "Tes proxy jalan…")
             Thread {
                 val result = runCatching { PathTest.run(this@MainActivity, a) }
                     .getOrDefault("Tes proxy ${a.label}: gagal")
                 runOnUiThread {
                     pathBusy = pathBusy - a.id
                     if (responseGenerationAccepted(pathGen[a.id] ?: 0L, gen)) {
-                        message = result; tick++ } }
+                        pathResult = result; tick++ } }
             }.start()
         }
         val statuses = events.filter { it[2] == "status" }.associate { it[1] to it[3] }
@@ -326,6 +339,45 @@ class MainActivity : ComponentActivity() {
         var filterAnnounced by remember { mutableIntStateOf(-1) }
         var filterChangedAt by remember { mutableLongStateOf(0L) }
         var focusedAccountId by remember { mutableStateOf<String?>(null) }
+        // Loop9 banner masalah view fokusabel sendiri.
+        val bannerFocus = remember { FocusRequester() }
+        var lastProblemIndex by remember { mutableIntStateOf(-1) }
+        var highlightAccountId by remember { mutableStateOf<String?>(null) }
+        val cardOffsets = remember { mutableMapOf<String, Int>() }
+        var pendingScrollId by remember { mutableStateOf<String?>(null) }
+        // Loop7: sorot tahan min 1,5dtk lalu sampai fokus pindah
+        // (bukan timer pendek); daftar berubah berhenti seketika
+        // di efek shownProblemKey di bawah.
+        LaunchedEffect(highlightAccountId, focusedAccountId) {
+            val hl = highlightAccountId
+            if (hl != null && focusedAccountId != null &&
+                    focusedAccountId != hl) {
+                kotlinx.coroutines.delay(1500)
+                if (highlightHoldShouldClear(highlightAccountId,
+                        focusedAccountId, listOf(hl), listOf(hl),
+                        1_500))
+                    highlightAccountId = null } }
+        // Loop6: banner scroll nyata ke kartu jauh; reduce-motion/
+        // jauh = lompat, dekat = geser halus, terlihat = diam.
+        LaunchedEffect(pendingScrollId) {
+            val target = pendingScrollId ?: return@LaunchedEffect
+            val offset = cardOffsets[target]
+            if (offset != null) {
+                val reduceMotion = runCatching {
+                    Settings.Global.getFloat(contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f) == 0f }.getOrDefault(false)
+                when (bannerScrollMode(
+                        kotlin.math.abs(offset - mainScroll.value),
+                        mainScroll.maxValue.coerceAtLeast(1),
+                        reduceMotion)) {
+                    "lompat" -> mainScroll.scrollTo(offset)
+                    "geser" -> mainScroll.animateScrollTo(offset)
+                }
+                runCatching { cardFocus[target]?.requestFocus() }
+            }
+            pendingScrollId = null
+        }
         var prevFilterKey by remember { mutableStateOf("") }
         val filterKey = "$filter|$statusFilter|$byRecent"
         LaunchedEffect(filterKey) {
@@ -354,17 +406,78 @@ class MainActivity : ComponentActivity() {
         var updateMsg by remember { mutableStateOf("") }
         var updateBusy by remember { mutableStateOf(false) }
         var updateProgress by remember { mutableFloatStateOf(-1f) }
+        // Loop13 batal updater atomik + fokus hasil gagal/batal.
+        val updateCancel = remember {
+            java.util.concurrent.atomic.AtomicBoolean(false) }
+        // Loop14 aksi disconnect socket aktif + pembuka mana
+        // yang memicu (banner/Pengaturan) buat fokus balik.
+        val updateDisconnect = remember {
+            java.util.concurrent.atomic.AtomicReference<(() -> Unit)?>(null) }
+        var updateCancelRequested by remember { mutableStateOf(false) }
+        var updateCancelAnnouncedKey by remember {
+            mutableStateOf("") }
+        var updateOpener by remember { mutableStateOf("banner") }
+        val updateMsgFocus = remember { FocusRequester() }
+        val updateBannerFocus = remember { FocusRequester() }
+        val updateSettingsFocus = remember { FocusRequester() }
+        fun requestUpdateCancel() {
+            // Loop20 satu kunci umumkan batal per versi:
+            // banner+Pengaturan permukaan kedua diam.
+            val key = updaterCancelAnnounceKey(
+                release?.version ?: "tanpa-versi")
+            if (updateCancelRequested ||
+                key == updateCancelAnnouncedKey) return
+            updateCancelAnnouncedKey = key
+            updateCancelRequested = true
+            updateCancel.set(true)
+            updateMsg = updaterCancelRequestedLabel()
+            // Disconnect di thread IO, bukan UI; satu kunci
+            // unduhan, permukaan kedua tidak umumkan lagi.
+            val act = updateDisconnect.get()
+            if (act != null) Thread { act() }.start()
+        }
+        LaunchedEffect(updateMsg) {
+            when {
+                updateMsg == updaterCancelledLabel() -> {
+                    // Loop16 fokus berantai satu lompatan:
+                    // pembuka -> banner -> judul pesan, berhenti
+                    // di yang mendarat, tidak muter balik.
+                    val openerFocus = if (focusChainTargetValidated(
+                            true,
+                            updateMsg == updaterCancelledLabel(),
+                            true) == "pembuka" &&
+                        updaterTerminalFocus(true, updateOpener) ==
+                            "pengaturan")
+                        updateSettingsFocus else updateBannerFocus
+                    val landed = runCatching {
+                        openerFocus.requestFocus() }
+                        .getOrDefault(false) ||
+                        runCatching {
+                            updateBannerFocus.requestFocus() }
+                            .getOrDefault(false) ||
+                        runCatching {
+                            updateMsgFocus.requestFocus() }
+                            .getOrDefault(false)
+                    // Umumkan sesudah mendarat: liveRegion
+                    // updateMsg polite sekali, landed dicatat
+                    // helper anti umumkan sebelum fokus.
+                    announceAfterFocusLanded(landed, false, false) }
+                updateMsg.contains("Update berhenti") ||
+                updateMsg.contains("Tidak ada jalur lain") ->
+                    runCatching { updateMsgFocus.requestFocus() }
+            } }
         val currentVer = remember { Updater.currentVersion(this@MainActivity) }
         fun checkUpdate(manual: Boolean) {
             if (updateBusy) return
             updateBusy = true
-            if (manual) updateMsg = "Mengecek update…"
+            if (manual) updateMsg = "Mengecek update… (" +
+                updaterRouteLabel() + ")"
             Thread {
                 val r = runCatching { Updater.fetchLatest() }.getOrNull()
                 runOnUiThread {
                     updateBusy = false
                     when {
-                        r == null -> if (manual) updateMsg = "Belum ada rilis / gagal cek update"
+                        r == null -> if (manual) updateMsg = updaterFailLabel()
                         isNewerRelease(r.version, currentVer) -> {
                             release = r
                             updateMsg = "Update ${r.version} tersedia"
@@ -375,30 +488,59 @@ class MainActivity : ComponentActivity() {
                 }
             }.start()
         }
-        fun downloadUpdate() {
+        fun downloadUpdate(opener: String = "banner") {
+            updateOpener = opener
             val r = release ?: return
             if (!Updater.canInstall(this@MainActivity)) {
                 updateMsg = "Izinkan install dari Muse Control dulu, lalu ketuk lagi"
                 Updater.requestInstallPermission(this@MainActivity)
                 return
             }
+            updateCancel.set(false); updateCancelRequested = false
+            updateCancelAnnouncedKey = ""
+            updateDisconnect.set(null)
             updateBusy = true; updateProgress = 0f; updateMsg = "Mengunduh ${r.version}…"
+            var announcedMilestone = -1
             Thread {
                 val result = runCatching {
-                    Updater.download(this@MainActivity, r) { p ->
-                        runOnUiThread { updateProgress = p }
-                    }
+                    Updater.download(this@MainActivity, r, { p ->
+                        runOnUiThread {
+                            updateProgress = p
+                            // Loop12: umumkan tonggak 0/50/100 saja.
+                            val m = updaterProgressMilestone(
+                                (p * 100).toInt(), announcedMilestone)
+                            if (m >= 0) { announcedMilestone = m
+                                updateMsg = "Mengunduh pembaruan, $m%" }
+                        }
+                    }, cancelled = { updateCancel.get() },
+                    registerCancel = { act ->
+                        updateDisconnect.set(act)
+                        if (updateCancel.get()) act() })
                 }
                 runOnUiThread {
                     updateBusy = false; updateProgress = -1f
+                    updateDisconnect.set(null)
                     val apk = result.getOrNull()
-                    if (apk == null) updateMsg = "Update berhenti: " +
-                        (result.exceptionOrNull()?.message ?: "unduhan gagal")
+                    if (apk == null) updateMsg =
+                        if (updateCancel.get() ||
+                            result.exceptionOrNull()?.message ==
+                                "dibatalkan-user")
+                            updaterCancelledLabel()
+                        else "Update berhenti: " +
+                            (result.exceptionOrNull()?.message
+                                ?: "unduhan gagal") +
+                            ". Tidak ada jalur lain yang dipakai."
+                    // Batal sesudah rename sebelum installer:
+                    // state terminal batal menang, APK dibuang.
+                    else if (updateCancel.get()) {
+                        apk.delete(); updateMsg = updaterCancelledLabel() }
                     else { updateMsg = "Membuka installer…"; Updater.install(this@MainActivity, apk) }
                 }
             }.start()
         }
-        LaunchedEffect(Unit) { checkUpdate(manual = false) }
+        // Loop11: TIDAK ada cek update otomatis background
+        // (updaterRoute auto=tahan-manual); direct hanya
+        // ketukan manual user, tanpa data akun.
         // Anti-scroll swarm: chrome idle 118dp (padding 8 + header 56 +
         // gap 6 + filter satu baris 48), banner masalah +46 = 164dp.
         // Kartu 88dp gap 8 -> layar 740dp = 6 akun utuh tanpa scroll.
@@ -412,6 +554,33 @@ class MainActivity : ComponentActivity() {
                         statuses[it.id] !in listOf("Hidup", "Mati", "Captcha"))) }
             .sortedByDescending { if (byRecent) Recent.at(this@MainActivity, it.id) else 0L }
             .sortedByDescending { it.pinned }
+        // Loop6: daftar/status berubah = sorot berhenti, jangan
+        // mengejar kartu yang pulih/terfilter/urutan bergeser.
+        val shownProblemKey = shown.joinToString(",") {
+            it.id + ":" + (statuses[it.id] ?: "") }
+        LaunchedEffect(shownProblemKey) {
+            val problems = shown.filter {
+                statuses[it.id] == "Mati" ||
+                    statuses[it.id] == "Captcha" }.map { it.id }
+            if (highlightShouldClear(highlightAccountId,
+                    shown.map { it.id }, problems)) {
+                // Loop8: fokus balik nyata hanya bila fokus
+                // sebelumnya di kartu sorot yang hilang; fokus
+                // di tempat lain tidak dicuri, label saja.
+                val stealFocus = bannerFocusShouldSteal(
+                    focusedAccountId != null &&
+                        (focusedAccountId == highlightAccountId ||
+                            focusedAccountId !in shown.map { it.id }),
+                    problems.isNotEmpty())
+                highlightAccountId = null; pendingScrollId = null
+                // Loop7: umumkan sekali keadaan akhir daftar.
+                message = bannerListChangedLabel(problems.size)
+                if (stealFocus && problems.isNotEmpty()) {
+                    // Fokus mendarat di banner sendiri, bukan
+                    // kartu; ketuk banner baru ke kartu.
+                    focusedAccountId = null
+                    runCatching { bannerFocus.requestFocus() } } }
+        }
         // Fokus kartu hilang karena terfilter: pindah ke kartu
         // pertama. Jumlah hasil diumumkan di baris filter (liveRegion,
         // cuma berubah saat user ganti filter/cari, polling diam).
@@ -518,7 +687,7 @@ class MainActivity : ComponentActivity() {
                             .semantics { liveRegion =
                                 // Assertive cuma kritis/penghalang;
                                 // rutin+timeout polite.
-                                if (assertiveAnnounce(message))
+                                if (announceModeLabel(message) == "assertive")
                                     LiveRegionMode.Assertive
                                 else LiveRegionMode.Polite },
                             maxLines = 1,
@@ -526,6 +695,43 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.bodySmall)
                         TextButton({ message = "" }, Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
                             .semantics { contentDescription = "Tutup pesan" }) { Text("✕") }
+                    }
+                }
+            }
+            // Loop14 baris hasil PathTest 48dp permukaan tes:
+            // satu simpul polite sekali, tanpa IP/rute/exit,
+            // tidak mengubah slot status/exit kartu.
+            AnimatedVisibility(pathResult.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Row(Modifier.heightIn(min = pathTestResultRowDp().dp)
+                        .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(pathResult, Modifier.weight(1f)
+                            .focusRequester(pathResultFocus)
+                            .focusable()
+                            .semantics { liveRegion = LiveRegionMode.Polite
+                                contentDescription = pathResult },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.bodySmall)
+                        TextButton({ pathResult = ""
+                            // Loop16 tutup PathTest: fokus balik
+                            // pembuka, tanpa umumkan ulang.
+                            val opener = pathOpenerId
+                            // Loop17 pembuka hilang/basi:
+                            // fokus judul akun pertama tampil,
+                            // tanpa umumkan ulang, tidak muter.
+                            val target = if (focusChainTargetValidated(
+                                    opener != null,
+                                    opener != null &&
+                                    opener in shown.map { it.id },
+                                    false) == "pembuka") opener
+                                else shown.firstOrNull()?.id
+                            if (target != null) runCatching {
+                                cardFocus[target]?.requestFocus() } },
+                            Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
+                                .semantics { contentDescription = "Tutup hasil tes jalur" }) { Text("✕") }
                     }
                 }
             }
@@ -551,6 +757,64 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            // Loop3: satu banner ringkasan akun bermasalah (48dp,
+            // simbol+teks, polite sekali per perubahan), detail
+            // tetap di kartu; menggantikan baris filter sementara.
+            val problemSummary = disconnectSummary(
+                list.map { it.label }, list.map { statuses[it.id] })
+            if (problemSummary != null) {
+                // Loop4: ketuk banner -> fokus kartu bermasalah
+                // pertama urutan daftar tampil (stabil, bukan
+                // paling baru putus); tidak membuka akun otomatis.
+                val problemStatuses = shown.map { statuses[it.id] }
+                val problemTotal = problemStatuses.count {
+                    it == "Mati" || it == "Captcha" }
+                val nextIdx = nextProblemIndex(problemStatuses,
+                    lastProblemIndex)
+                val nextProblem = shown.getOrNull(nextIdx)
+                val problemPos = shown.indices.filter {
+                    problemStatuses[it] == "Mati" ||
+                        problemStatuses[it] == "Captcha" }
+                    .indexOf(nextIdx) + 1
+                Card(Modifier.fillMaxWidth()
+                    .focusRequester(bannerFocus)
+                    .semantics { contentDescription =
+                        bannerFocusLabel(problemTotal,
+                            problemPos, problemTotal) }
+                    .clickable {
+                        if (nextProblem == null) {
+                            message = "Semua akun tersambung"
+                            lastProblemIndex = -1
+                        } else {
+                            lastProblemIndex = nextIdx
+                            focusedAccountId = nextProblem.id
+                            highlightAccountId = nextProblem.id
+                            pendingScrollId = nextProblem.id
+                            runCatching {
+                                cardFocus[nextProblem.id]?.requestFocus() }
+                            message = "Akun bermasalah $problemPos " +
+                                "dari $problemTotal: " + nextProblem.label
+                        }
+                    }, shape = RoundedCornerShape(CardRadius),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Row(Modifier.heightIn(min = 48.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(problemSummary, Modifier.weight(1f)
+                            .semantics { liveRegion = LiveRegionMode.Polite
+                                contentDescription = problemSummary +
+                                    " Ketuk untuk ke akun bermasalah berikutnya." },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(problemPositionLabel(problemPos, problemTotal), color = MaterialTheme.colorScheme
+                            .onSecondaryContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
             release?.let { r ->
                 // Banner update satu baris 48dp, detail di Pengaturan.
                 Card(Modifier.fillMaxWidth().fadeSlide(1), shape = RoundedCornerShape(CardRadius),
@@ -563,16 +827,25 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
-                            Button({ downloadUpdate() }, enabled = !updateBusy,
-                                modifier = Modifier.heightIn(min = 48.dp),
+                            Button({ downloadUpdate("banner") }, enabled = !updateBusy,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                                    .focusRequester(updateBannerFocus),
                                 contentPadding = PaddingValues(horizontal = 10.dp)) {
                                 Text("Unduh", maxLines = 1, softWrap = false) }
                             TextButton({ release = null },
                                 Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)) {
                                 Text("Nanti", maxLines = 1, softWrap = false) }
                         }
-                        if (updateBusy && updateProgress >= 0f) LinearProgressIndicator(
-                            progress = { updateProgress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+                        if (updateBusy && updateProgress >= 0f) {
+                            LinearProgressIndicator(
+                                progress = { updateProgress.coerceIn(0f, 1f) },
+                                Modifier.fillMaxWidth())
+                            OutlinedButton({ requestUpdateCancel() },
+                                Modifier.heightIn(min = 48.dp),
+                                enabled = !updateCancelRequested) {
+                                Text(if (updateCancelRequested)
+                                    updaterCancelRequestedLabel()
+                                    else updaterCancelLabel()) } }
                     }
                 }
             }
@@ -876,10 +1149,27 @@ class MainActivity : ComponentActivity() {
                         open = "update" in settingsOpen,
                         onToggle = { toggleSection("update") }) {
                     Text("Versi $currentVer", style = MaterialTheme.typography.bodySmall)
-                    if (updateMsg.isNotEmpty()) Text(updateMsg, style = MaterialTheme.typography.bodySmall)
+                    if (updateMsg.isNotEmpty()) Text(updateMsg,
+                        Modifier.focusRequester(updateMsgFocus)
+                            .focusable()
+                            .semantics { liveRegion =
+                                LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall)
+                    if (updateBusy && updateProgress >= 0f)
+                        LinearProgressIndicator(
+                            progress = { updateProgress.coerceIn(0f, 1f) },
+                            Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({ checkUpdate(manual = true) }, enabled = !updateBusy) { Text("Cek update") }
-                        if (release != null) Button({ downloadUpdate() }, enabled = !updateBusy) { Text("Unduh & install") }
+                        if (release != null) Button({ downloadUpdate("pengaturan") }, enabled = !updateBusy,
+                            modifier = Modifier.focusRequester(updateSettingsFocus)) { Text("Unduh & install") }
+                        if (updateBusy && updateProgress >= 0f)
+                            OutlinedButton({ requestUpdateCancel() },
+                                Modifier.heightIn(min = 48.dp),
+                                enabled = !updateCancelRequested) {
+                                Text(if (updateCancelRequested)
+                                    updaterCancelRequestedLabel()
+                                    else updaterCancelLabel()) }
                     }
                     }
                     CollapsibleSection("Privasi & log",
@@ -962,6 +1252,7 @@ class MainActivity : ComponentActivity() {
                 // Banner gantikan baris filter sementara: chrome tetap,
                 // daftar tidak lompat. Banner sendiri di atas (48dp).
                 val bannerActive = message.isNotEmpty() || release != null ||
+                    problemSummary != null ||
                     (autoEffectiveLabels.isNotEmpty() &&
                         autoBannerDismissed != autoSignature)
                 if (!bannerReplacesFilter(bannerActive))
@@ -1019,6 +1310,20 @@ class MainActivity : ComponentActivity() {
                 val unlockLast = last("unlock")
                 val cardError = exit?.get(3) in listOf("proxy gagal", "diblokir") ||
                     status?.get(3) in listOf("Mati", "Captcha")
+                // Loop10 label menunggu posisi nyata dari set
+                // akun exit gagal urutan daftar (dihitung saat
+                // komposisi/fokus, kartu tidak ikut pindah).
+                val waitIds = shown.filter { s ->
+                    events.lastOrNull { it[1] == s.id &&
+                        it[2] == "exit" }?.get(3) in
+                        listOf("proxy gagal", "diblokir") }.map { it.id }
+                // Loop14 label antre jujur per-slot (registry
+                // lintas proses ditolak, posisi gabungan
+                // tidak diklaim).
+                val waitLabel = if (a.id in waitIds)
+                    ", " + queueScopeTalkBackLabel(false,
+                        waitIds.indexOf(a.id) + 1,
+                        waitIds.size) else "" 
                 val queueIds = remember(tick) { UnlockQueue.ids(this@MainActivity) }
                 val quotaReason = remember(a.id, tick) {
                     QuotaCache.reason(this@MainActivity, a.id) }
@@ -1058,6 +1363,9 @@ class MainActivity : ComponentActivity() {
                         Slots.open(this@MainActivity, a) } },
                     interactionSource = cardInteraction,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp)
+                    .onGloballyPositioned { c ->
+                        cardOffsets[a.id] =
+                            c.positionInParent().y.toInt() }
                     .then(if (cardMaxHeightDp(
                             androidx.compose.ui.platform.LocalDensity.current.fontScale)
                             == Int.MAX_VALUE) Modifier
@@ -1076,7 +1384,7 @@ class MainActivity : ComponentActivity() {
                         (if (avatarAge > 0) ", avatar " + cacheAgeLabel(
                             "avatar", avatarAge,
                             System.currentTimeMillis()) else "") +
-                        ", exit ${exit?.get(3) ?: "belum dicek"}" +
+                        ", exit ${exit?.get(3) ?: "belum dicek"}" + waitLabel +
                         (if (status?.get(3) == "Mati") " (terakhir)" else "") +
                         ", " + quotaTalkBackLabel(quotaInfo?.percentLeft
                             ?: manualPct?.let { 100 - it }) + ", $quotaFull" +
@@ -1088,8 +1396,11 @@ class MainActivity : ComponentActivity() {
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     border = androidx.compose.foundation.BorderStroke(
-                        if (cardPressed || cardFocused) 2.dp else 1.dp,
+                        if (cardPressed || cardFocused ||
+                            a.id == highlightAccountId) 2.dp else 1.dp,
                         when {
+                            a.id == highlightAccountId ->
+                                MaterialTheme.colorScheme.error
                             cardPressed || cardFocused ->
                                 MaterialTheme.colorScheme.primary
                             a.id == activeId -> accountAccent(a.id).copy(alpha = 0.7f)
@@ -1152,7 +1463,35 @@ class MainActivity : ComponentActivity() {
                                         color = statusColor(status?.get(3)),
                                         maxLines = 1, softWrap = false)
                                 }
-                                    Text(cardExitQuotaLine(exit?.get(3), status?.get(3),
+                                    if (a.id in waitIds) Box(
+                                        Modifier.widthIn(min = waitPillMinWidthDp(
+                                                waitIds.size,
+                                                androidx.compose.ui.platform.LocalDensity.current.fontScale).dp)
+                                            .heightIn(min = waitPillHeightDp(
+                                                androidx.compose.ui.platform.LocalDensity.current.fontScale).dp,
+                                                max = waitPillHeightDp(
+                                                androidx.compose.ui.platform.LocalDensity.current.fontScale).dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            // Loop15 pill semantics gabung
+                                            // label kartu, bukan simpul
+                                            // TalkBack terpisah per pill.
+                                            .semantics { contentDescription =
+                                                waitPillCardSemanticsLabel(
+                                                    a.label, false,
+                                                    waitIds.indexOf(a.id) + 1,
+                                                    waitIds.size) }
+                                            .background(MaterialTheme.colorScheme.errorContainer)
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.CenterStart) {
+                                        Text("⏳ " + queueScopeHonestLabel(false,
+                                                waitIds.indexOf(a.id) + 1,
+                                                waitIds.size),
+                                            style = MaterialTheme.typography.bodySmall
+                                                .copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis) }
+                                    else Text(cardExitQuotaLine(exit?.get(3), status?.get(3),
                                         quotaLine, noProxy = a.type == "none") +
                                     " · " + cacheStateLabel(
                                         a.id in Slots.aliveIds()) +

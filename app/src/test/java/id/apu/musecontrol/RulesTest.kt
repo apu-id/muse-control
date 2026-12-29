@@ -988,4 +988,676 @@ class RulesTest {
         assertEquals("Tunda retry", retryDeferLabel())
         assertFalse(retryLocksOtherAccounts())
     }
+    @org.junit.Test fun v07009PutusSebabDanRecents() {
+        assertTrue(webErrorCause(-8).contains("timeout"))
+        assertTrue(webErrorCause(-6).contains("exit"))
+        assertTrue(webErrorCause(-7).contains("putus"))
+        assertTrue(webErrorCause(-99).contains("-99"))
+        assertEquals("thumbnail-recents-mati", recentsPrivacyMode(33))
+        assertEquals("thumbnail-recents-mati", recentsPrivacyMode(35))
+        assertTrue(recentsPrivacyMode(32).contains("tanpa-jaminan"))
+        assertTrue(recentsPrivacyMode(29).contains("tanpa-jaminan"))
+    }
+    @org.junit.Test fun loop1SwarmPutusBannerDraftHw() {
+        assertEquals("offline", disconnectKind(false, true, false, 503, "Mati"))
+        assertEquals("sesi", disconnectKind(true, true, false, 401))
+        assertEquals("server", disconnectKind(true, true, false, 503))
+        assertEquals("exit", disconnectKind(true, true, false))
+        assertEquals("belum-pasti", disconnectKind(true, false, true))
+        assertTrue(disconnectBanner("muse 2", "exit", "Online 03:00").contains("fail-closed"))
+        assertTrue(disconnectBanner("muse 2", "offline", "").contains("Data lama"))
+        assertTrue(disconnectBanner("muse 2", "server", "x").contains("Ketikanmu disimpan utuh"))
+        assertEquals("tetap-nyala", hwAccelMode(0))
+        assertTrue(hwAccelMode(9).startsWith("tetap-nyala"))
+    }
+    @org.junit.Test fun loop2Swarm403DraftFlapRenderer() {
+        assertEquals("ditolak", disconnectKind(true, true, true, 403))
+        assertEquals("sesi", disconnectKind(true, true, true, 403, "Mati"))
+        assertTrue(disconnectBanner("muse 2", "ditolak", "x").contains("Jangan logout"))
+        assertTrue(disconnectBanner("muse 2", "exit", "x").startsWith("⚠ Putus"))
+        assertEquals(false, disconnectBannerChanged("a", "a"))
+        assertEquals(true, disconnectBannerChanged("a", "b"))
+        assertEquals(5, draftCapped("123456789", 5).length)
+        assertEquals("56789", draftCapped("123456789", 5))
+        assertEquals(true, rendererRecreateAllowed(3))
+        assertEquals(false, rendererRecreateAllowed(4))
+    }
+    @org.junit.Test fun loop3SwarmExitGateSummaryDraftPickerFocus() {
+        assertEquals("memverifikasi", exitGateNext("terkunci", "mulai"))
+        assertEquals("terbuka", exitGateNext("memverifikasi", "lolos"))
+        assertEquals("terkunci", exitGateNext("terbuka", "ganti-akun"))
+        assertEquals("terkunci", exitGateNext("memverifikasi", "gagal"))
+        assertEquals("terkunci", exitGateNext("terbuka", "renderer-crash"))
+        assertTrue(exitGateAllowsRequest("terbuka", true, true, true, true))
+        assertFalse(exitGateAllowsRequest("memverifikasi", true, true, true, true))
+        assertFalse(exitGateAllowsRequest("terbuka", true, true, false, true))
+        assertFalse(exitGateAllowsRequest("terbuka", true, true, true, false))
+        assertTrue(exitGateBanner("muse 2").contains("tidak dialihkan ke IP asli"))
+        assertEquals(null, disconnectSummary(listOf("muse 1"), listOf("Hidup")))
+        val s = disconnectSummary(listOf("muse 1", "muse 2", "muse 5"),
+            listOf("Hidup", "Mati", "Captcha"))!!
+        assertTrue(s.startsWith("⚠ 2 akun bermasalah"))
+        assertTrue(s.contains("muse 2 sesi berakhir"))
+        assertTrue(s.contains("Akun lain tetap bisa dipakai"))
+        assertTrue(draftBoundOk("a", "a", "chat1", "chat1"))
+        assertFalse(draftBoundOk("a", "b", "chat1", "chat1"))
+        assertFalse(draftBoundOk("a", "a", "chat1", "chat2"))
+        assertTrue(pickerCopyAllowed(20, 50L * 1024 * 1024))
+        assertFalse(pickerCopyAllowed(21, 1))
+        assertFalse(pickerCopyAllowed(1, 50L * 1024 * 1024 + 1))
+        assertEquals("posisi-sebelum", retryFocusAfter("berhasil"))
+        assertEquals("judul-gagal", retryFocusAfter("gagal"))
+        assertEquals("pemicu", retryFocusAfter("batal"))
+        assertTrue(retryAnnounceAfter("muse 1", "berhasil")!!.contains("tersambung lagi"))
+        assertEquals(null, retryAnnounceAfter("muse 1", "batal"))
+    }
+    @org.junit.Test fun loop4SwarmGateWiringPickerDraftBanner() {
+        // Semua jalur ditolak terkunci/memverifikasi/generasi basi,
+        // jalan hanya terbuka generasi sama; tanpa proxy non-strict
+        // memang direct, jalur tak dikenal ditolak.
+        for (path in listOf("load","avatar","kuota","download")) {
+            assertFalse(exitGatePathAllowed(path, true, "terkunci",
+                true, true, true, true))
+            assertFalse(exitGatePathAllowed(path, true, "memverifikasi",
+                true, true, true, true))
+            assertFalse(exitGatePathAllowed(path, true, "terbuka",
+                true, true, true, false))
+            assertFalse(exitGatePathAllowed(path, true, "terbuka",
+                true, true, false, true))
+            assertTrue(exitGatePathAllowed(path, true, "terbuka",
+                true, true, true, true))
+            assertTrue(exitGatePathAllowed(path, false, "terkunci",
+                false, false, false, false))
+        }
+        assertFalse(exitGatePathAllowed("lain", false, "terbuka",
+            true, true, true, true))
+        assertTrue(exitGatePathSilent("avatar"))
+        assertTrue(exitGatePathSilent("kuota"))
+        assertFalse(exitGatePathSilent("load"))
+        assertFalse(exitGatePathSilent("download"))
+        assertEquals(1, firstProblemIndex(listOf("Hidup","Mati","Captcha")))
+        assertEquals(0, firstProblemIndex(listOf("Captcha","Mati")))
+        assertEquals(-1, firstProblemIndex(listOf("Hidup", null)))
+        assertTrue(pickerProgressLabel(3, 8, "muse 1")
+            .contains("3 dari 8"))
+        assertTrue(pickerCancelLabel(3, 8, "muse 1")
+            .contains("tidak terkirim"))
+        assertTrue(draftUndoOk("a","a","chat1","chat1", 10_000))
+        assertFalse(draftUndoOk("a","b","chat1","chat1", 100))
+        assertFalse(draftUndoOk("a","a","chat1","chat2", 100))
+        assertFalse(draftUndoOk("a","a","chat1","chat1", 10_001))
+        assertTrue(draftChipLabel("muse 1","21.03")
+            .contains("tidak ditimpa"))
+    }
+    @org.junit.Test fun loop5SwarmTimeoutPickerBannerTalkBack() {
+        // Cache verifikasi tidak pernah membuka gerbang sendiri.
+        assertFalse(exitGateCacheOpensGate(0, true, true))
+        assertFalse(exitGateCacheOpensGate(30_000, true, true))
+        assertTrue(exitGateTimeoutMs() in 3_000..15_000)
+        assertTrue(exitGateVerifiedAgeLabel(120_000)
+            .contains("bukan izin"))
+        assertTrue(exitGateSkeletonLabel("muse 1", "memverifikasi")
+            .contains("tidak dialihkan"))
+        assertEquals(37, pickerPercent(3, 8))
+        assertEquals(0, pickerPercent(3, 0))
+        assertTrue(pickerProgressLabel(3, 8, "muse 1").contains("37%"))
+        assertTrue(pickerCancelLabel(3, 8, "muse 1")
+            .contains("dibersihkan"))
+        assertFalse(pickerProgressShouldUpdate(40, 44))
+        assertTrue(pickerProgressShouldUpdate(40, 45))
+        assertEquals(50, pickerMilestone(40, 55))
+        assertEquals(100, pickerMilestone(90, 100))
+        assertEquals(null, pickerMilestone(10, 30))
+        val st = listOf("Hidup", "Mati", "Hidup", "Captcha")
+        assertEquals(1, nextProblemIndex(st, -1))
+        assertEquals(3, nextProblemIndex(st, 1))
+        assertEquals(1, nextProblemIndex(st, 3)) // balik pertama
+        assertEquals(-1, nextProblemIndex(listOf("Hidup"), -1))
+        assertTrue(problemPositionLabel(2, 3).contains("2 dari 3"))
+        assertFalse(retryAnnounceShouldSend("x", "x", 1_000))
+        assertTrue(retryAnnounceShouldSend("x", "y", 1_000))
+        assertTrue(retryAnnounceShouldSend("x", "x", 20_000))
+    }
+    @org.junit.Test fun loop6SwarmTimeoutBannerSkeletonPickerByte() {
+        // Sukses terlambat sesudah timeout tidak membuka gerbang.
+        assertFalse(exitGateLateResultOpensGate(true, true))
+        assertFalse(exitGateLateResultOpensGate(false, false))
+        assertTrue(exitGateLateResultOpensGate(true, false))
+        assertTrue(exitGateTimeoutLabel("muse 1")
+            .contains("kedaluwarsa"))
+        assertTrue(exitGateTimeoutLabel("muse 1")
+            .contains("tidak dialihkan ke IP asli"))
+        assertTrue(exitGateFlapLabel("muse 1")
+            .contains("tidak stabil"))
+        assertFalse(exitGateRetryShouldStart(true, 0))
+        assertTrue(exitGateRetryShouldStart(false, 2))
+        assertFalse(exitGateRetryShouldStart(false, 3))
+        // Banner scroll: terlihat diam, jauh/reduce-motion lompat.
+        assertEquals("diam", bannerScrollMode(100, 800, false))
+        assertEquals("geser", bannerScrollMode(1200, 800, false))
+        assertEquals("lompat", bannerScrollMode(3000, 800, false))
+        assertEquals("lompat", bannerScrollMode(1200, 800, true))
+        assertTrue(highlightShouldClear("a", listOf("a"), listOf()))
+        assertTrue(highlightShouldClear("a", listOf("b"), listOf("a")))
+        assertFalse(highlightShouldClear("a", listOf("a"), listOf("a")))
+        assertFalse(highlightShouldClear(null, listOf(), listOf()))
+        assertTrue(skeletonGateNodeLabel("muse 1", "proxy gagal")
+            .contains("Memeriksa jalur koneksi muse 1"))
+        // Picker byte: tak diketahui null, monoton, cap 100.
+        assertEquals(null, pickerBytePercent(10, 0))
+        assertEquals(50, pickerBytePercent(50, 100))
+        assertEquals(100, pickerBytePercent(200, 100))
+        assertEquals(60, pickerPercentMonotonic(60, 40))
+        assertTrue(pickerByteProgressLabel(50, 100, "muse 1")
+            .contains("50%"))
+        assertFalse(pickerByteProgressLabel(50, 0, "muse 1")
+            .contains("%"))
+    }
+    @org.junit.Test fun loop7SwarmHoldFlapPickerKey() {
+        // Skeleton statis maks 8dtk, tanpa countdown tick.
+        assertTrue(skeletonGateWaitLabel("muse 1")
+            .contains("maks 8 detik"))
+        assertTrue(skeletonGateWaitLabel("muse 1")
+            .contains("Belum ada data dikirim"))
+        // Sorot: fokus sama tahan, pindah sebelum 1,5dtk tahan,
+        // pindah sesudahnya berhenti, pulih langsung berhenti.
+        assertFalse(highlightHoldShouldClear("a", "a",
+            listOf("a"), listOf("a"), 9_000))
+        assertFalse(highlightHoldShouldClear("a", "b",
+            listOf("a"), listOf("a"), 1_000))
+        assertTrue(highlightHoldShouldClear("a", "b",
+            listOf("a"), listOf("a"), 1_500))
+        assertTrue(highlightHoldShouldClear("a", "a",
+            listOf("a"), listOf(), 0))
+        assertTrue(bannerListChangedLabel(2)
+            .contains("2 akun masih putus"))
+        assertTrue(bannerListChangedLabel(0)
+            .contains("semua akun tersambung"))
+        // Picker gabungan byte+file, tak diketahui = persen file.
+        assertTrue(pickerCombinedProgressLabel(3, 10, 45, 100,
+            "muse 1").contains("45% · 3 dari 10 file"))
+        assertTrue(pickerCombinedProgressLabel(3, 10, 45, 0,
+            "muse 1").contains("30%"))
+        // Label dari keadaan gerbang: timeout != flap != cek.
+        assertTrue(exitGateStatusLabel("muse 1", "terkunci",
+            true, true).contains("kedaluwarsa"))
+        assertTrue(exitGateStatusLabel("muse 1", "terkunci",
+            false, true).contains("tidak stabil"))
+        assertTrue(exitGateStatusLabel("muse 1",
+            "memverifikasi", false, false)
+            .contains("maks 8 detik"))
+        // Single-flight akun+generasi: hasil lama dibuang.
+        assertTrue(exitGateResultForKey(
+            exitGateSingleFlightKey("a", 3),
+            exitGateSingleFlightKey("a", 3)))
+        assertFalse(exitGateResultForKey(
+            exitGateSingleFlightKey("a", 3),
+            exitGateSingleFlightKey("b", 3)))
+        assertFalse(exitGateResultForKey(
+            exitGateSingleFlightKey("a", 3),
+            exitGateSingleFlightKey("a", 4)))
+        assertFalse(exitGateResultForKey("", "a#3"))
+    }
+    @Test fun loop8SwarmRetryPickerFocusPosition() {
+        // Picker MB/KB satu sumber dgn persen.
+        assertTrue(pickerSizeLabel(9_633_792).contains("9,2 MB"))
+        assertTrue(pickerSizeLabel(512_000).contains("KB"))
+        assertTrue(pickerCombinedProgressLabelMb(3, 10,
+            9_633_792, 20_971_520, "muse 1")
+            .contains("9,2 MB dari 20,0 MB"))
+        // Retry satu pintu: gerbang tutup/kunci basi/channel asing ditolak.
+        assertTrue(retryGatePermit("avatar", "a#3", "a#3", true))
+        assertFalse(retryGatePermit("kuota", "a#3", "a#4", true))
+        assertFalse(retryGatePermit("download", "a#3", "a#3", false))
+        assertFalse(retryGatePermit("load", "a#3", "a#3", true))
+        assertTrue(retryGatePriority("download") <
+            retryGatePriority("avatar"))
+        // Fokus banner tidak dicuri dari tempat lain.
+        assertTrue(bannerFocusShouldSteal(true, true))
+        assertFalse(bannerFocusShouldSteal(false, true))
+        assertFalse(bannerFocusShouldSteal(true, false))
+        // Posisi WebView hanya akun+chat sama + stabil.
+        assertTrue(webViewPositionRestore("a", "c1", "a", "c1",
+            true) == "pulihkan")
+        assertTrue(webViewPositionRestore("a", "c2", "a", "c1",
+            true) == "judul")
+        assertTrue(webViewPositionRestore("a", "c1", "a", "c1",
+            false) == "judul")
+        assertTrue(flapFinalAnnounceLabel("muse 1", true, "")
+            .contains("tersambung lagi"))
+        assertTrue(flapFinalAnnounceLabel("muse 1", false,
+            "exit gagal").contains("masih terputus"))
+    }
+    @Test fun loop9SwarmGateDedupeBannerTitle() {
+        // Jalur jaringan baru ikut gerbang, asing tetap ditolak.
+        for (path in listOf("preconnect", "prefetch",
+                "service-worker", "redirect", "resume"))
+            assertTrue(exitGatePathAllowed(path, true, "terbuka",
+                true, true, true, true))
+        for (path in listOf("preconnect", "service-worker"))
+            assertFalse(exitGatePathAllowed(path, true,
+                "memverifikasi", true, true, true, true))
+        assertTrue(exitGatePathSilent("service-worker"))
+        // Dedupe akun+sebab+generasi beda = kunci beda.
+        assertTrue(retryDedupeKey("a", "download:1", 3) ==
+            retryDedupeKey("a", "download:1", 3))
+        assertFalse(retryDedupeKey("a", "download:1", 3) ==
+            retryDedupeKey("a", "download:1", 4))
+        assertFalse(retryDedupeKey("a", "kuota", 3) ==
+            retryDedupeKey("b", "kuota", 3))
+        // Label antre dedupe + urut prioritas, statis.
+        val q = retryQueueLabel("muse 1",
+            listOf("avatar", "download", "avatar", "kuota"))
+        assertTrue(q.contains("Antre: unduhan, kuota, avatar"))
+        assertTrue(retryQueueLabel("muse 1", emptyList()).isBlank())
+        assertTrue(retryWaitPositionLabel(2, 3)
+            .contains("2 dari 3"))
+        // Banner satu simpul + redirect https/generasi.
+        assertTrue(bannerFocusLabel(3, 2, 3)
+            .contains("3 akun putus"))
+        assertTrue(redirectGatePermit("a#3", "a#3", true, true))
+        assertFalse(redirectGatePermit("a#3", "a#4", true, true))
+        assertFalse(redirectGatePermit("a#3", "a#3", true, false))
+        assertFalse(redirectGatePermit("a#3", "a#3", false, true))
+        // Judul cache bawa umur, posisi balik jujur.
+        assertTrue(titleCacheLabel("muse 1", "Chat", 120_000)
+            .contains("2 menit lalu"))
+        assertTrue(webViewReturnLabel("muse 1", true)
+            .contains("posisi sebelumnya"))
+        assertTrue(webViewReturnLabel("muse 1", false)
+            .contains("tersambung lagi"))
+    }
+
+    @Test fun loop10SwarmQueueNativeSwAnchor() {
+        // Prioritas lintas kanal + aging kanal rendah.
+        assertTrue(retryQueueOrder(listOf(
+            "avatar" to 0L, "kuota" to 0L, "download" to 0L)) ==
+            listOf("download", "kuota", "avatar"))
+        assertTrue(retryQueueOrder(listOf(
+            "download" to 0L, "avatar" to 180_000L)).first() ==
+            "avatar")
+        assertTrue(retryQueueOrder(listOf(
+            "avatar" to 0L, "avatar" to 5_000L)).size == 1)
+        // Dispatch dicek ulang: generasi/gate/antre berubah = tahan.
+        assertTrue(retryDispatchPermit("kuota", "a#3", "a#3",
+            true, true))
+        assertFalse(retryDispatchPermit("kuota", "a#3", "a#4",
+            true, true))
+        assertFalse(retryDispatchPermit("kuota", "a#3", "a#3",
+            false, true))
+        assertFalse(retryDispatchPermit("kuota", "a#3", "a#3",
+            true, false))
+        assertTrue(retryQueueCancelLabel("muse 1")
+            .contains("tidak dimuat ulang"))
+        assertTrue(cardWaitLabel(2, 3, false)
+            .contains("2 dari 3"))
+        assertTrue(cardWaitLabel(1, 3, true)
+            .contains("Memverifikasi exit"))
+        // Audit rute native/DNS: proxy gate tutup = tahan.
+        assertTrue(nativeRequestRoute("avatar", "ws", false,
+            true) == "proxy")
+        assertTrue(nativeRequestRoute("avatar", "ws", false,
+            false) == "tahan")
+        assertTrue(nativeRequestRoute("download", "none", true,
+            true) == "tahan")
+        assertTrue(nativeRequestRoute("download", "none", false,
+            false) == "direct-pilihan")
+        assertTrue(nativeRequestRoute("updater", "ws", true,
+            false) == "direct-app")
+        // SW cleanup identitas/exit saja.
+        assertTrue(serviceWorkerCleanupOn("logout"))
+        assertTrue(serviceWorkerCleanupOn("ganti-exit"))
+        assertFalse(serviceWorkerCleanupOn("proxy-dicek"))
+        assertTrue(sessionPreparingLabel("muse 1")
+            .contains("Menyiapkan sesi"))
+        // Jangkar semantik cocok semua / ragu fallback judul.
+        assertTrue(semanticAnchorRestore("a", "chat", 3,
+            "a", "chat", 3, "button", "123", true) == "jangkar")
+        assertTrue(semanticAnchorRestore("a", "chat", 4,
+            "a", "chat", 3, "button", "123", true) == "judul")
+        assertTrue(semanticAnchorRestore("a", "chat", 3,
+            "a", "lain", 3, "button", "123", true) == "judul")
+        assertTrue(semanticAnchorRestore("a", "chat", 3,
+            "a", "chat", 3, "", "", true) == "judul")
+        // Umumkan sesudah fokus/timeout, sekali saja.
+        assertTrue(connectedAnnounceAfterFocus("muse 1",
+            false, false, true, false) == null)
+        assertTrue(connectedAnnounceAfterFocus("muse 1",
+            true, false, true, false)!!
+            .contains("posisi sebelumnya"))
+        assertTrue(connectedAnnounceAfterFocus("muse 1",
+            false, true, false, false)!!
+            .contains("tersambung lagi"))
+        assertTrue(connectedAnnounceAfterFocus("muse 1",
+            true, false, true, true) == null)
+    }
+    @Test fun loop11SwarmPillSwDirect() {
+        // Pill terlihat 28dp, label posisi nyata.
+        assertTrue(waitPillHeightDp() == 28)
+        assertTrue(waitPillLabel(2, 6, false)
+            .contains("2 dari 6"))
+        assertTrue(waitPillLabel(1, 6, true)
+            .contains("Memverifikasi exit"))
+        // SW cleanup: pending tunggu, timeout kunci, bersih buka.
+        assertTrue(swCleanupGate(true, false, false) == "tunggu")
+        assertTrue(swCleanupGate(true, false, true) == "kunci")
+        assertTrue(swCleanupGate(true, true, true) == "buka")
+        assertTrue(swCleanupGate(false, false, false) == "buka")
+        assertTrue(sessionNotReadyLabel("muse 2")
+            .contains("tidak tercampur"))
+        // Direct: updater auto ditahan, manual saja + label jujur.
+        assertTrue(updaterRoute(false) == "tahan-manual")
+        assertTrue(updaterRoute(true) == "direct-app-manual")
+        assertTrue(updaterRouteLabel().contains("tanpa data akun"))
+        // Log rute teredaksi tanpa IP/host.
+        assertTrue(routeLogLabel("tes proxy", true)
+            .contains("teredaksi"))
+        assertTrue(routeLogLabel("tes proxy", false)
+            .contains("tidak fallback direct"))
+    }
+    @Test fun loop12SwarmDirectQueueUpdater() {
+        // PathTest direct dihapus: tanpa proxy selalu tahan.
+        assertTrue(pathTestRoute("none", false) == "tahan-direct")
+        assertTrue(pathTestRoute("none", true) == "tahan-ketat")
+        assertTrue(pathTestRoute("ws", false) == "proxy")
+        assertTrue(pathTestDirectLabel("muse 2")
+            .contains("tidak memverifikasi exit"))
+        // Updater gagal tertutup, progres tonggak saja.
+        assertTrue(updaterFailLabel()
+            .contains("Tidak ada jalur lain"))
+        assertTrue(updaterProgressMilestone(0, -1) == 0)
+        assertTrue(updaterProgressMilestone(49, 0) == -1)
+        assertTrue(updaterProgressMilestone(55, 0) == 50)
+        assertTrue(updaterProgressMilestone(100, 50) == 100)
+        // Antre bersama: dedupe, cap 3/akun, aging naik.
+        val q = sharedQueueOrder(listOf(
+            Triple("a", "avatar", 0L), Triple("a", "avatar", 0L),
+            Triple("a", "kuota", 0L), Triple("a", "download", 0L),
+            Triple("a", "lain", 0L),
+            Triple("b", "avatar", 120_000L)))
+        assertTrue(q.size == 4)
+        assertTrue(q.count { it.first == "a" } == 3)
+        assertTrue(q.first() == ("b" to "avatar")) // aging 120dtk naik
+        assertTrue(retryQueueCancelLabel("muse 2")
+            .contains("Akun lain tetap berjalan"))
+        assertTrue(queueAnnounceKey("a", "exit", 3) ==
+            retryDedupeKey("a", "exit", 3))
+    }
+    @Test fun loop13SwarmQueueUpdaterPillPath() {
+        // Dispatch antre: logout/ganti akun, generasi basi,
+        // gate tutup, batal, lewat cap = nol keluar.
+        assertTrue(sharedQueueDispatchPermit(
+            "a", 2, "a", 2, true, true, 3))
+        assertTrue(!sharedQueueDispatchPermit(
+            "a", 2, "b", 2, true, true, 1))
+        assertTrue(!sharedQueueDispatchPermit(
+            "a", 1, "a", 2, true, true, 1))
+        assertTrue(!sharedQueueDispatchPermit(
+            "a", 2, "a", 2, false, true, 1))
+        assertTrue(!sharedQueueDispatchPermit(
+            "a", 2, "a", 2, true, false, 1))
+        assertTrue(!sharedQueueDispatchPermit(
+            "a", 2, "a", 2, true, true, 4))
+        // Pill font besar tumbuh di slot sendiri.
+        assertTrue(waitPillHeightDp(1f) == 28)
+        assertTrue(waitPillHeightDp(1.3f) == 32)
+        // Batal updater label atomik, versi lama tetap.
+        assertTrue(updaterCancelLabel() == "Batalkan unduhan")
+        assertTrue(updaterCancelledLabel()
+            .contains("Versi sekarang tetap dipakai"))
+        assertTrue(updaterCancelledLabel()
+            .contains("Tidak ada jalur lain"))
+        // Ringkasan PathTest tanpa IP/rute/exit mentah.
+        assertTrue(pathTestSummaryLabel("muse 2", "lolos")
+            .contains("selesai: lolos"))
+        assertTrue(pathTestSummaryLabel("muse 2", "gagal")
+            .contains("tidak fallback direct"))
+        assertTrue(pathTestSummaryLabel(
+            "muse 2", "tidak-dijalankan")
+            .contains("tidak dijalankan"))
+        assertTrue(!pathTestSummaryLabel("muse 2", "lolos")
+            .contains("ipinfo"))
+    }
+    @Test fun loop14SwarmPerSlotUpdaterPathPill() {
+        // Registry lintas proses ditolak: label per-slot
+        // jujur, posisi gabungan tidak diklaim.
+        assertTrue(queueScopeHonestLabel(false, 2, 6) ==
+            "Menunggu di slot ini")
+        assertTrue(queueScopeTalkBackLabel(false, 2, 6)
+            .contains("bukan gabungan"))
+        assertTrue(queueScopeHonestLabel(true, 2, 6)
+            .contains("2 dari 6"))
+        // Pill lebar minimum digit+font, posisi 9->10 tidak
+        // potong: lebar naik dari digit total.
+        assertTrue(waitPillMinWidthDp(6, 1f) == 152)
+        assertTrue(waitPillMinWidthDp(10, 1.3f) == 192)
+        assertTrue(waitPillMinWidthDp(10, 1.3f) >
+            waitPillMinWidthDp(9, 1.3f))
+        // Batal updater satu kunci, fokus balik pembuka;
+        // gagal fokus judul gagal.
+        assertTrue(updaterCancelAnnounceKey("0.7.0.0.9") ==
+            "updater-cancel:0.7.0.0.9")
+        assertTrue(updaterTerminalFocus(true, "pengaturan") ==
+            "pengaturan")
+        assertTrue(updaterTerminalFocus(false, "banner") ==
+            "judul-gagal")
+        // Baris hasil PathTest 48dp, ringkasan tanpa IP.
+        assertTrue(pathTestResultRowDp() == 48)
+        assertTrue(!pathTestSummaryLabel("muse 2", "gagal")
+            .contains("ipinfo"))
+    }
+    @Test fun loop15SwarmCancelStagesAnnounceSwitch() {
+        // Batal menang semua tahap, wording tanpa istilah tahap.
+        for (s in listOf("konek", "unduh", "hash", "rename"))
+            assertTrue(updaterCancelStageWins(s))
+        assertTrue(!updaterCancelStageWins("install"))
+        assertTrue(updaterCancelStageLabel("hash") ==
+            "Membatalkan sesudah tahap ini selesai…")
+        assertTrue(updaterCancelStageLabel("unduh")
+            .contains("Membatalkan"))
+        // Pengumuman antre satu pintu, fase tak dikenal diam.
+        assertTrue(queueAnnounceLabel("muse2", "mulai") ==
+            "Retry muse2 mulai")
+        assertTrue(queueAnnounceLabel("muse2", "selesai") ==
+            "muse2 tersambung lagi")
+        assertTrue(queueAnnounceLabel("muse2", "gagal",
+            "proxy mati") == "muse2 gagal tersambung, proxy mati")
+        assertTrue(queueAnnounceLabel("muse2", "antre") == "")
+        // Pill semantics jujur per-slot, bukan gabungan.
+        assertTrue(waitPillCardSemanticsLabel("muse2", false, 2, 6)
+            .contains("bukan gabungan"))
+        // Skeleton identitas tujuan + fade maks 150ms.
+        assertTrue(switchSkeletonLabel("muse2") ==
+            "Menyiapkan sesi muse2…")
+        assertTrue(switchFadeMs(false) == 150)
+        assertTrue(switchFadeMs(true) == 0)
+        // Foreground pause download, jalur verifikasi maks 2.
+        assertTrue(foregroundDownloadAction(true, true) ==
+            "pause-download")
+        assertTrue(foregroundDownloadAction(false, true) ==
+            "lanjut-download")
+        assertTrue(exitVerifyLanePermit(0))
+        assertTrue(exitVerifyLanePermit(1))
+        assertTrue(!exitVerifyLanePermit(2))
+    }
+    @Test fun loop16SwarmVerifyPauseFocus() {
+        // Jalur verifikasi maks2, satu cadangan foreground.
+        assertTrue(exitVerifyLanePermitFor(0, false))
+        assertTrue(!exitVerifyLanePermitFor(1, false))
+        assertTrue(exitVerifyLanePermitFor(1, true))
+        assertTrue(!exitVerifyLanePermitFor(2, true))
+        for (t in listOf("sukses", "gagal", "timeout",
+                "batal", "generasi-basi", "destroy"))
+            assertTrue(exitVerifyPermitRelease(t))
+        assertTrue(exitVerifyWaitLabel("muse3")
+            .contains("menunggu di slot ini"))
+        assertTrue(exitVerifyRunningLabel("muse3")
+            .contains("maks 8 detik"))
+        // Pause hanya resumable + hysteresis anti-flap.
+        assertTrue(downloadPauseDecision(true, false, 9999,
+            false, 0) == "lanjut-tidak-resumable")
+        assertTrue(downloadPauseDecision(true, true, 100,
+            false, 0) == "lanjut")
+        assertTrue(downloadPauseDecision(true, true, 300,
+            false, 0) == "pause")
+        assertTrue(downloadPauseDecision(false, true, 0,
+            true, 100) == "pause")
+        assertTrue(downloadPauseDecision(false, true, 0,
+            true, 500) == "resume")
+        // Resume lintas akun/generasi/gerbang ditolak.
+        assertTrue(downloadResumeAllowed(true, true, true))
+        assertTrue(!downloadResumeAllowed(false, true, true))
+        assertTrue(!downloadResumeAllowed(true, false, true))
+        assertTrue(!downloadResumeAllowed(true, true, false))
+        assertTrue(downloadPauseLabel("muse2", "muse1")
+            .contains("dijeda agar halaman muse1"))
+        assertTrue(downloadPauseButtonLabel(true) ==
+            "Lanjutkan unduhan")
+        // Fokus berantai + umumkan sesudah mendarat sekali.
+        assertTrue(focusChainTarget(true, true) == "pembuka")
+        assertTrue(focusChainTarget(false, true) == "banner")
+        assertTrue(focusChainTarget(false, false) == "judul")
+        assertTrue(announceAfterFocusLanded(true, false, false))
+        assertTrue(!announceAfterFocusLanded(false, false, false))
+        assertTrue(!announceAfterFocusLanded(true, false, true))
+        assertTrue(pathTestCloseFocus(true) == "pembuka")
+        assertTrue(pathTestCloseFocus(false) == "judul")
+    }
+
+    @Test fun loop17SwarmManualPauseAgingPermit() {
+        // Jeda manual menang, label beda, antre lanjut.
+        assertTrue(downloadPauseOwner(true, true) == "manual")
+        assertTrue(downloadPauseOwner(false, true) == "otomatis")
+        assertTrue(downloadManualPauseLabel("muse2")
+            .contains("dijeda olehmu"))
+        assertTrue(downloadResumeQueueLabel("muse2")
+            .contains("menunggu giliran lanjut"))
+        // Aging hanya otomatis >=5 menit, manual kebal.
+        assertTrue(downloadPauseAgingAction(true, 9999999) ==
+            "tetap-manual")
+        assertTrue(downloadPauseAgingAction(false, 299999) ==
+            "tunggu")
+        assertTrue(downloadPauseAgingAction(false, 300000) ==
+            "tawarkan-lanjut-batal")
+        // MB koma desimal + TalkBack megabita/persen.
+        assertTrue(downloadMbLabel(10485760, 20971520) ==
+            "10,0 dari 20,0 MB")
+        assertTrue(downloadMbTalkBackLabel(10485760, 20971520)
+            .contains("megabita, 50%"))
+        assertTrue(downloadPausedStateLabel(true, true) ==
+            "dijeda olehmu")
+        // Permit idempotent + in-memory, DNS lewat proxy.
+        assertTrue(exitVerifyPermitReleaseOnce(false, "timeout"))
+        assertTrue(!exitVerifyPermitReleaseOnce(true, "timeout"))
+        assertTrue(exitVerifyPermitValid(true, false))
+        assertTrue(!exitVerifyPermitValid(true, true))
+        assertTrue(!exitVerifyPermitValid(false, false))
+        assertTrue(exitProbeDnsMode(true) ==
+            "dns-jarak-jauh-lewat-proxy")
+        assertTrue(exitProbeDnsMode(false) ==
+            "blokir-tanpa-proxy")
+        // Antre basi dibuang saat dispatch.
+        assertTrue(dispatchQueueItemAllowed("a", "a", true, true))
+        assertTrue(!dispatchQueueItemAllowed("a", "b", true, true))
+        assertTrue(!dispatchQueueItemAllowed("a", "a", false, true))
+        assertTrue(!dispatchQueueItemAllowed("a", "a", true, false))
+        // Token umumkan sekali + fokus basi jatuh banner/judul.
+        assertTrue(announceTokenClaim(false))
+        assertTrue(!announceTokenClaim(true))
+        assertTrue(focusChainTargetValidated(true, false, true) ==
+            "banner")
+        assertTrue(focusChainTargetValidated(true, false, false) ==
+            "judul")
+        assertTrue(focusChainTargetValidated(true, true, false) ==
+            "pembuka")
+    }
+    @Test fun loop18SwarmWiringDispatchAnnounceFocus() {
+        // Tombol lebar kunci label terpanjang + state.
+        assertTrue(downloadPauseButtonWidthLabel() ==
+            "Lanjutkan unduhan")
+        assertTrue(downloadPauseButtonStateLabel("jalan") ==
+            "Jeda unduhan")
+        assertTrue(downloadPauseButtonStateLabel("dijeda") ==
+            "Lanjutkan unduhan")
+        assertTrue(downloadPauseButtonStateLabel("kedaluwarsa") ==
+            "Unduh ulang")
+        // Aging kedaluwarsa label unduh ulang sebelum ketuk.
+        assertTrue(downloadAgingExpiredLabel("muse2")
+            .contains("diunduh ulang dari awal"))
+        assertTrue(downloadAgingExpiredShortLabel()
+            .contains("unduh ulang diperlukan"))
+        assertTrue(downloadPauseAgingMinutesLabel(300000) ==
+            "dijeda 5 menit")
+        assertTrue(downloadPauseAgingMinutesLabel(30000) == "")
+        // Antre basi: download berpesan, latar diam.
+        assertTrue(dispatchStaleLabel("download", "muse2")
+            .contains("sesi muse2 berakhir"))
+        assertTrue(dispatchStaleLabel("avatar", "muse2") == "")
+        assertTrue(dispatchStaleLabel("kuota", "muse2") == "")
+        // Token terikat kejadian+akun+generasi.
+        assertTrue(announceTokenKey("terhubung", "a", 3) ==
+            "terhubung:a:3")
+        assertTrue(announceTokenKey("terhubung", "a", 3) !=
+            announceTokenKey("terhubung", "a", 4))
+    }
+    @Test fun loop19SwarmInAppPauseCasToken() {
+        // Permit CAS terminal: pertama menang, sisanya kalah.
+        assertTrue(exitVerifyPermitCasWon("jalan", "sukses"))
+        assertTrue(exitVerifyPermitNextState("jalan", "timeout") ==
+            "timeout")
+        assertTrue(!exitVerifyPermitCasWon("timeout", "sukses"))
+        assertTrue(exitVerifyPermitNextState("batal", "sukses") ==
+            "batal")
+        assertTrue(!exitVerifyPermitCasWon("jalan", "aneh"))
+        // Token bounded tanpa timer: kedaluwarsa 30dtk,
+        // prune buang tua + batasi 32 tertua.
+        assertTrue(!announceTokenExpired(0L, 29999L))
+        assertTrue(announceTokenExpired(0L, 30000L))
+        val many = (0..40).associate { "k$it" to it * 100L }
+        assertTrue(announceTokenPrune(many, 4100L).size == 32)
+        assertTrue(announceTokenPrune(
+            mapOf("lama" to 0L, "baru" to 40000L), 40000L)
+            .keys == setOf("baru"))
+        // Bar in-app: aksi per state, MB parsial + unduh
+        // ulang penuh sebelum ketuk, 0,0 sesudah ketuk.
+        assertTrue(downloadInAppAction("jalan") == "jeda")
+        assertTrue(downloadInAppAction("dijeda") == "lanjut")
+        assertTrue(downloadInAppAction("kedaluwarsa") ==
+            "unduh-ulang")
+        assertTrue(downloadInAppAction("membatalkan") == "diam")
+        val aging = downloadInAppBarLabel("kedaluwarsa",
+            "muse2", 10485760, 20971520)
+        assertTrue(aging.contains("parsial 10,0 dari 20,0 MB"))
+        assertTrue(aging.contains(
+            "unduh ulang penuh 20,0 dari 20,0 MB"))
+        assertTrue(downloadInAppBarLabel("mengunduh-ulang",
+            "muse2", 10485760, 20971520)
+            .contains("0,0 dari 20,0 MB"))
+        assertTrue(downloadInAppSemanticsLabel("kedaluwarsa",
+            "muse2", 10485760, 20971520, 300000)
+            .contains("dijeda 5 menit"))
+    }
+
+    @Test fun loop20SwarmFinalBarCancelOrphan() {
+        // Satu bar multi-job jujur hitungan lain.
+        assertTrue(downloadBarOtherLabel(0) == "")
+        assertTrue(downloadBarOtherLabel(1)
+            .contains("1 unduhan lain"))
+        assertTrue(downloadInAppBarLabel("jalan", "muse2",
+            10485760, 20971520, 2).contains("2 unduhan lain"))
+        assertTrue(downloadOtherActiveCount(setOf(1, 2, 3), 2) == 2)
+        assertTrue(downloadOtherActiveCount(setOf(2), 2) == 0)
+        // Batal user membunuh restart aging pending.
+        assertTrue(downloadRestartAfterCancel(true, false))
+        assertTrue(!downloadRestartAfterCancel(true, true))
+        assertTrue(!downloadRestartAfterCancel(false, false))
+        // Tombol mati saat membatalkan / tanpa aksi jeda.
+        assertTrue(downloadPauseEnabled("jalan"))
+        assertTrue(downloadPauseEnabled("kedaluwarsa"))
+        assertTrue(!downloadPauseEnabled("membatalkan"))
+        assertTrue(!downloadPauseEnabled("mengunduh-ulang"))
+        assertTrue(downloadCancelEnabled("mengunduh-ulang"))
+        assertTrue(!downloadCancelEnabled("membatalkan"))
+        assertTrue(!downloadCancelEnabled(""))
+    }
 }

@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,8 @@ import android.webkit.PermissionRequest
 import android.webkit.GeolocationPermissions
 import android.webkit.ValueCallback
 import android.webkit.URLUtil
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ContentValues
@@ -68,7 +71,6 @@ import android.media.AudioDeviceInfo
 import android.os.StatFs
 import android.os.Environment
 import android.view.View
-import android.view.WindowManager
 import java.io.IOException
 
 private const val HOME = "https://muse.ai/"
@@ -149,10 +151,51 @@ open class SlotActivity : Activity() {
     private data class DownloadJob(val id: Int, val url: String, val ua: String?,
         val cd: String?, val mime: String?, val accountId: String, val label: String)
     private val downloadCancel = ConcurrentHashMap<Int, AtomicBoolean>()
+    // Loop17 jeda manual per unduhan, menang atas otomatis.
+    private val downloadManualPaused =
+        ConcurrentHashMap<Int, AtomicBoolean>()
     private val downloadJobs = ConcurrentHashMap<Int, DownloadJob>()
+    // Loop19 bar unduhan in-app satu slot aksi + restart aging.
+    private val downloadRestart =
+        java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+    // Loop20 job unduhan aktif buat hitungan bar satu.
+    private val downloadActiveIds =
+        java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+    @Volatile private var downloadUiJobId = -1
+    @Volatile private var downloadUiState = ""
+    @Volatile private var downloadUiDone = 0L
+    @Volatile private var downloadUiTotal = 0L
+    @Volatile private var downloadUiPausedSince = 0L
+    private var downloadBar: LinearLayout? = null
+    private var downloadBarText: TextView? = null
+    private var downloadPauseBtn: Button? = null
+    private var downloadCancelBtn: Button? = null
     private var downloadReceiver: BroadcastReceiver? = null
-    // Loop3: picker/izin/pengaturan eksternal bukan background beneran.
-    private var expectingExternal = false
+    // Picker/izin/pengaturan eksternal bukan background beneran.
+    // 0.7.0.0.9: hitungan, bukan boolean — picker + dialog izin
+    // bisa tumpang tindih; satu yang balik tidak boleh menghapus
+    // tanda yang lain (itu yang bikin onStop/onPause membekukan
+    // slot di tengah upload/chat = "sering putus").
+    private var externalDepth = 0
+    private var externalReason = ""
+    private var externalSince = 0L
+    private val expectingExternal: Boolean get() = externalDepth > 0
+    // File picker sudah balik, salinan cache + unggahan halaman
+    // jalan: cleanup/background tidak boleh menyentuhnya.
+    @Volatile private var uploadPreparing = false
+    private fun expectExternal(reason: String) {
+        externalDepth++; externalReason = reason
+        externalSince = android.os.SystemClock.elapsedRealtime()
+        AppLog.add(this, "INFO", "slot", accountId,
+            "keluar sementara ($reason) akun $accountLabel, slot/chat/upload tidak diputus")
+    }
+    private fun externalReturned(reason: String) {
+        val heldMs = android.os.SystemClock.elapsedRealtime() - externalSince
+        externalDepth = (externalDepth - 1).coerceAtLeast(0)
+        AppLog.add(this, "INFO", "slot", accountId,
+            "balik dari $reason sesudah ${heldMs}ms, sisa keluar=$externalDepth, " +
+            "halaman tidak dimuat ulang")
+    }
     private var suaraSaja = false
     private val mediaWatch = object : Runnable {
         override fun run() {
@@ -287,7 +330,7 @@ open class SlotActivity : Activity() {
             .setMessage("Akun ${pending.accountLabel} tetap bisa dipakai tanpa izin ini. " +
                 "Kalau mau call, aktifkan izin Muse Control di Pengaturan Android, lalu coba lagi.")
             .setPositiveButton("Buka Pengaturan") { _, _ ->
-                expectingExternal = true; runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                expectExternal("pengaturan-izin"); runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:$packageName"))) }
                 finishPermDialog()
             }
@@ -327,12 +370,12 @@ open class SlotActivity : Activity() {
                 "ke muse.ai akun ini saat diminta. Lokasi tetap ditolak." +
                 if (both) " Kamera boleh ditolak, suara tetap jalan." else "")
             .setPositiveButton(if (both) "Keduanya" else "Lanjut") { _, _ ->
-                suaraSaja = false; expectingExternal = true
+                suaraSaja = false; expectExternal("dialog-izin-android")
                 requestPermissions(missing, 4101) }
             .setNegativeButton("Tidak") { _, _ -> suaraSaja = false; denyPerm(pending, false) }
             .setOnCancelListener { suaraSaja = false; denyPerm(pending, false) }
         if (both) dlg.setNeutralButton("Suara saja") { _, _ ->
-            suaraSaja = true; expectingExternal = true
+            suaraSaja = true; expectExternal("dialog-izin-android")
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED) {
                 suaraSaja = false
@@ -344,7 +387,7 @@ open class SlotActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != 4101) return
-        expectingExternal = false
+        externalReturned("dialog-izin-android")
         val pending = activePerm ?: return
         val pool = if (suaraSaja) pending.resources.filter {
             it == PermissionRequest.RESOURCE_AUDIO_CAPTURE }.toTypedArray()
@@ -364,15 +407,20 @@ open class SlotActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 4102) return
-        expectingExternal = false
+        externalReturned("file-picker")
         val cb = filePathCallback; val ownerId = fileCallbackAccountId
         val ownerLabel = fileCallbackAccountLabel
         filePathCallback = null; fileCallbackAccountId = ""; fileCallbackAccountLabel = ""
-        if (cb == null) return
+        if (cb == null) {
+            AppLog.add(this, "WARN", "upload", ownerId,
+                "hasil file picker datang tanpa callback (sebab putus: callback-hilang)")
+            return
+        }
         // Hasil picker hanya balik ke akun asal yang memintanya.
         if (ownerId != accountId || web == null) {
             AppLog.add(this, "WARN", "upload", ownerId,
-                "hasil file picker ditolak, akun asal $ownerLabel sudah tidak aktif")
+                "hasil file picker ditolak, akun asal $ownerLabel sudah tidak aktif " +
+                "(sebab putus: akun-asal-tidak-aktif)")
             cb.onReceiveValue(null); return
         }
         val uris = when {
@@ -381,40 +429,175 @@ open class SlotActivity : Activity() {
             data.data != null -> arrayOf(data.data!!)
             else -> null
         }
+        if (uris == null) {
+            AppLog.add(this, "INFO", "upload", accountId,
+                "file picker dibatalkan user akun $ownerLabel, halaman/chat tetap jalan")
+            cb.onReceiveValue(null); return
+        }
+        if (!pickerCopyAllowed(uris.size, 0)) {
+            AppLog.add(this, "WARN", "upload", accountId,
+                "file picker melebihi batas 20 file akun $ownerLabel, " +
+                "unggahan dibatalkan (sebab putus: picker-cap)")
+            Toast.makeText(this, "Maksimal 20 file sekali pilih untuk $ownerLabel",
+                Toast.LENGTH_LONG).show(); cb.onReceiveValue(null); return
+        }
         // Semua file disalin ke cache akun ini dulu: URI picker asli
         // tidak pernah diteruskan (grant-nya tidak persisten dan
         // tidak kebawa akun lain), foto dibuang EXIF GPS/waktu/zona.
         // Gagal salin/strip = batal jujur, bukan unggah mentah.
-        cleanupLater()
-        val cleaned = uris?.map { uri ->
-            val type = contentResolver.getType(uri) ?: ""
-            runCatching {
-                val dir = File(cacheDir, "upload_clean/$accountId").apply { mkdirs() }
-                val ext = type.substringAfter('/').substringBefore(';')
-                    .replace(Regex("[^A-Za-z0-9]"), "").ifBlank { "bin" }
-                val tmp = File(dir, "up_${System.nanoTime()}.$ext")
-                contentResolver.openInputStream(uri)?.use { inp ->
-                    tmp.outputStream().use { inp.copyTo(it) } } ?: error("baca file gagal")
-                if (type.startsWith("image/")) runCatching {
-                    val ex = ExifInterface(tmp.absolutePath)
-                    listOf(ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LONGITUDE,
-                        ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE_REF,
-                        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_TIMESTAMP,
-                        ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME,
-                        "OffsetTime", "OffsetTimeOriginal", "OffsetTimeDigitized")
-                        .forEach { ex.setAttribute(it, null) }
-                    ex.saveAttributes()
+        // 0.7.0.0.9: salin di thread latar — mp4 besar disalin di UI
+        // thread membekukan slot (halaman/chat terlihat putus dan
+        // picker dibuka ulang). Callback WebView dipanggil sekali
+        // di UI thread sesudah salinan siap; cleanup cache ditahan
+        // selama persiapan biar file baru tidak ikut terhapus cap.
+        uploadPreparing = true
+        pickerCancel.set(false); pickerDoneFiles = 0
+        pickerText?.text = pickerProgressLabel(0, uris.size, ownerLabel)
+        pickerText?.contentDescription = pickerText?.text
+        pickerBar?.visibility = android.view.View.VISIBLE
+        val pickedAt = android.os.SystemClock.elapsedRealtime()
+        thread(isDaemon = true) {
+            var copiedTotal = 0L
+            val copiedFiles = mutableListOf<File>()
+            var lastShownPercent = 0
+            // Loop6 persen per byte: total dari OpenableColumns;
+            // ada yang tak diketahui = fallback persen file.
+            val pickerTotalBytes = uris.sumOf { uri ->
+                runCatching {
+                    contentResolver.query(uri, arrayOf(
+                        android.provider.OpenableColumns.SIZE),
+                        null, null, null)?.use { c ->
+                        if (c.moveToFirst() && !c.isNull(0))
+                            c.getLong(0) else -1L } ?: -1L
+                }.getOrDefault(-1L) }
+            val pickerBytesKnown = pickerTotalBytes > 0 &&
+                uris.all { uri -> runCatching {
+                    contentResolver.query(uri, arrayOf(
+                        android.provider.OpenableColumns.SIZE),
+                        null, null, null)?.use { c ->
+                        c.moveToFirst() && !c.isNull(0) &&
+                            c.getLong(0) >= 0 } ?: false
+                }.getOrDefault(false) }
+            val cleaned = uris.map { uri ->
+                val type = contentResolver.getType(uri) ?: ""
+                runCatching {
+                    val dir = File(cacheDir, "upload_clean/$accountId").apply { mkdirs() }
+                    val ext = type.substringAfter('/').substringBefore(';')
+                        .replace(Regex("[^A-Za-z0-9]"), "").ifBlank { "bin" }
+                    val tmp = File(dir, "up_${System.nanoTime()}.$ext")
+                    try {
+                        contentResolver.openInputStream(uri)?.use { inp ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    if (pickerCancel.get())
+                                        error("picker-batal")
+                                    val n = inp.read(buf); if (n < 0) break
+                                    copiedTotal += n
+                                    if (!pickerCopyAllowed(uris.size, copiedTotal))
+                                        error("picker-cap-50mb")
+                                    out.write(buf, 0, n)
+                                    // Persen byte monoton, throttle
+                                    // tonggak sama, batal berhenti.
+                                    if (pickerBytesKnown &&
+                                            !pickerCancel.get()) {
+                                        val bp = pickerPercentMonotonic(
+                                            lastShownPercent,
+                                            pickerBytePercent(
+                                                copiedTotal,
+                                                pickerTotalBytes) ?: 0)
+                                        if (pickerProgressShouldUpdate(
+                                                lastShownPercent, bp)) {
+                                            val ms = pickerMilestone(
+                                                lastShownPercent, bp)
+                                            lastShownPercent = bp
+                                            runOnUiThread {
+                                                pickerText?.text =
+                                                    pickerCombinedProgressLabelMb(
+                                                        pickerDoneFiles,
+                                                        uris.size,
+                                                        copiedTotal,
+                                                        pickerTotalBytes,
+                                                        ownerLabel)
+                                                pickerText?.contentDescription =
+                                                    pickerText?.text
+                                                if (ms != null)
+                                                    pickerText?.text?.let {
+                                                        pickerText?.announceForAccessibility(it) } } } }
+                                } } } ?: error("baca file gagal")
+                    } catch (e: Exception) { tmp.delete(); throw e }
+                    if (type.startsWith("image/")) runCatching {
+                        val ex = ExifInterface(tmp.absolutePath)
+                        listOf(ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LONGITUDE,
+                            ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE_REF,
+                            ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_TIMESTAMP,
+                            ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME,
+                            "OffsetTime", "OffsetTimeOriginal", "OffsetTimeDigitized")
+                            .forEach { ex.setAttribute(it, null) }
+                        ex.saveAttributes()
+                    }
+                    copiedFiles.add(tmp)
+                    pickerDoneFiles++
+                    val pct = pickerPercent(pickerDoneFiles, uris.size)
+                    if (pickerProgressShouldUpdate(lastShownPercent, pct)) {
+                        val milestone = pickerMilestone(lastShownPercent, pct)
+                        lastShownPercent = pct
+                        runOnUiThread {
+                            pickerText?.text = pickerProgressLabel(
+                                pickerDoneFiles, uris.size, ownerLabel)
+                            pickerText?.contentDescription = pickerText?.text
+                            if (milestone != null)
+                                pickerText?.text?.let { label ->
+                                    pickerText?.announceForAccessibility(label) } } }
+                    FileProvider.getUriForFile(this, "$packageName.logs", tmp)
+                }.onFailure { e ->
+                    AppLog.add(applicationContext, "ERROR", "upload", accountId,
+                        "salin file picker gagal akun $ownerLabel: " +
+                        "${e.javaClass.simpleName} (sebab putus: salin-file-gagal)")
+                }.getOrNull()
+            }
+            runOnUiThread {
+                uploadPreparing = false
+                pickerBar?.visibility = android.view.View.GONE
+                if (pickerCancel.get()) {
+                    // Batal bukan error: salinan cache parsial
+                    // dibersihkan (sumber user tidak disentuh),
+                    // tidak terkirim, draft/chat utuh, tanpa retry.
+                    thread(isDaemon = true) {
+                        copiedFiles.forEach { runCatching { it.delete() } } }
+                    val msg = pickerCancelLabel(pickerDoneFiles,
+                        uris.size, ownerLabel)
+                    AppLog.add(applicationContext, "INFO", "upload",
+                        accountId, msg)
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    status.contentDescription = msg
+                    status.announceForAccessibility(msg)
+                    runCatching { cb.onReceiveValue(null) }
+                    return@runOnUiThread
                 }
-                FileProvider.getUriForFile(this, "$packageName.logs", tmp)
-            }.getOrNull()
+                if (isDestroyed || web == null || ownerId != accountId) {
+                    AppLog.add(applicationContext, "WARN", "upload", accountId,
+                        "slot mati sebelum file siap akun $ownerLabel " +
+                        "(sebab putus: slot-mati-saat-salin)")
+                    runCatching { cb.onReceiveValue(null) }; return@runOnUiThread
+                }
+                if (cleaned.any { it == null }) {
+                    Toast.makeText(this, "File gagal disiapkan aman (salin/EXIF), unggahan dibatalkan",
+                        Toast.LENGTH_LONG).show(); cb.onReceiveValue(null); return@runOnUiThread
+                }
+                // Renderer WebView proses terpisah: beri izin baca
+                // eksplisit ke URI salinan, tanpa itu unggahan bisa
+                // gagal diam-diam dan halaman minta picker lagi.
+                cleaned.filterNotNull().forEach { u ->
+                    runCatching { grantUriPermission(packageName, u,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+                AppLog.add(this, "INFO", "upload", accountId,
+                    "file picker kembali ke akun $ownerLabel: ${uris.size} file siap " +
+                    "${android.os.SystemClock.elapsedRealtime() - pickedAt}ms, " +
+                    "EXIF lokasi dibuang, halaman tidak dimuat ulang")
+                cb.onReceiveValue(cleaned.filterNotNull().toTypedArray())
+            }
         }
-        if (uris != null && cleaned?.any { it == null } == true) {
-            Toast.makeText(this, "File gagal disiapkan aman (salin/EXIF), unggahan dibatalkan",
-                Toast.LENGTH_LONG).show(); cb.onReceiveValue(null); return
-        }
-        AppLog.add(this, "INFO", "upload", accountId,
-            "file picker kembali ke akun $ownerLabel: ${uris?.size ?: 0} file, EXIF lokasi dibuang")
-        cb.onReceiveValue(cleaned?.filterNotNull()?.toTypedArray())
     }
 
 
@@ -424,7 +607,16 @@ open class SlotActivity : Activity() {
      *  picker, unduhan selesai/gagal, background), jalan di
      *  thread latar: tidak ada timer/polling khusus, UI tidak
      *  menanggung walk cache. */
-    private fun cleanupLater() { thread(isDaemon = true) { cleanupUploadCache() } }
+    private fun cleanupLater() {
+        // Jangan hapus salinan yang baru disiapkan/ditunggu halaman:
+        // cap cache yang menghapus file upload aktif = unggahan putus.
+        if (uploadPreparing || filePathCallback != null) {
+            AppLog.add(this, "DEBUG", "upload", accountId,
+                "cleanup cache unggahan ditunda, upload akun $accountLabel jalan")
+            return
+        }
+        thread(isDaemon = true) { cleanupUploadCache() }
+    }
     private fun cleanupUploadCache() {
         runCatching {
             val base = File(cacheDir, "upload_clean"); if (!base.isDirectory) return
@@ -435,12 +627,77 @@ open class SlotActivity : Activity() {
             files = base.walkTopDown().filter { it.isFile }
                 .sortedBy { it.lastModified() }.toList()
             var total = files.sumOf { it.length() }; var count = files.size
-            for (f in files) {
+            // File <10 menit bisa sedang diunggah halaman: cap
+            // hanya mengusir yang lebih tua dari itu.
+            for (f in files.filter { now - it.lastModified() > 600_000 }) {
                 if (count <= 20 && total <= 50L * 1024 * 1024) break
                 val len = f.length(); if (f.delete()) { total -= len; count-- }
             }
         }
     }
+    /** Loop19 update bar unduhan dari thread unduhan:
+     *  event-driven saja (tanpa polling/timer), label di
+     *  tempat, fokus tidak disentuh. */
+    private fun updateDownloadBar(job: DownloadJob, state: String,
+                                  done: Long, total: Long,
+                                  pausedSince: Long = 0L) {
+        downloadUiJobId = job.id; downloadUiState = state
+        downloadUiDone = done; downloadUiTotal = total
+        downloadUiPausedSince = pausedSince
+        val other = downloadOtherActiveCount(
+            downloadActiveIds.toSet(), job.id)
+        runOnUiThread {
+            if (downloadUiJobId != job.id) return@runOnUiThread
+            downloadBar?.visibility = android.view.View.VISIBLE
+            downloadBarText?.text = downloadInAppBarLabel(
+                state, job.label, done, total, other)
+            downloadPauseBtn?.apply {
+                text = downloadPauseButtonStateLabel(state)
+                isEnabled = downloadPauseEnabled(state)
+                contentDescription = downloadInAppSemanticsLabel(
+                    state, job.label, done, total,
+                    if (pausedSince > 0L)
+                        android.os.SystemClock.elapsedRealtime() -
+                            pausedSince else 0L, other) }
+            downloadCancelBtn?.apply {
+                isEnabled = downloadCancelEnabled(state)
+                contentDescription =
+                    "Batalkan unduhan akun ${job.label}" } } }
+    private fun hideDownloadBar(jobId: Int) {
+        downloadActiveIds.remove(jobId)
+        if (downloadUiJobId != jobId) return
+        downloadUiState = ""
+        runOnUiThread {
+            if (downloadUiJobId == jobId)
+                downloadBar?.visibility =
+                    android.view.View.GONE } }
+    private fun onDownloadPauseTap() {
+        val job = downloadJobs[downloadUiJobId] ?: return
+        when (downloadInAppAction(downloadUiState)) {
+            "jeda" -> {
+                downloadManualPaused[job.id]?.set(true)
+                updateDownloadBar(job, "dijeda", downloadUiDone,
+                    downloadUiTotal,
+                    android.os.SystemClock.elapsedRealtime()) }
+            "lanjut" -> {
+                downloadManualPaused[job.id]?.set(false)
+                updateDownloadBar(job, "jalan", downloadUiDone,
+                    downloadUiTotal) }
+            "unduh-ulang" -> {
+                // Parsial lama dibuang, mulai nol lewat gerbang
+                // generasi sekarang di startDownload (bukan
+                // resume socket/URL lama lintas exit).
+                downloadRestart.add(job.id)
+                updateDownloadBar(job, "mengunduh-ulang", 0L,
+                    downloadUiTotal)
+                downloadCancel[job.id]?.set(true) } } }
+    private fun onDownloadCancelTap() {
+        val job = downloadJobs[downloadUiJobId] ?: return
+        if (downloadUiState == "membatalkan") return
+        downloadRestart.remove(job.id)
+        updateDownloadBar(job, "membatalkan", downloadUiDone,
+            downloadUiTotal)
+        downloadCancel[job.id]?.set(true) }
     private fun notifyDownload(job: DownloadJob, title: String, text: String,
             progress: Int = -1, retry: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
@@ -469,12 +726,24 @@ open class SlotActivity : Activity() {
             open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         b.setAutoCancel(progress >= 100 || retry)
         fun action(act: String, label: String): NotificationCompat.Action {
-            val pi = PendingIntent.getBroadcast(this, job.id * 2 + if (retry) 1 else 0,
+            val code = job.id * 4 + when {
+                act.endsWith("DL_PAUSE") || act.endsWith("DL_RESUME") -> 1
+                retry -> 3
+                else -> 0 }
+            val pi = PendingIntent.getBroadcast(this, code,
                 Intent(act).setPackage(packageName).putExtra("dlId", job.id),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             return NotificationCompat.Action(0, label, pi)
         }
-        if (progress in 0..99) b.addAction(action("id.apu.musecontrol.DL_CANCEL", "Batalkan"))
+        if (progress in 0..99) {
+            // Loop17 tombol Jeda/Lanjutkan manual di notif,
+            // label aksi berikutnya, keadaan di teks notif.
+            val manual = downloadManualPaused[job.id]?.get() == true
+            b.addAction(action(
+                if (manual) "id.apu.musecontrol.DL_RESUME"
+                else "id.apu.musecontrol.DL_PAUSE",
+                downloadPauseButtonLabel(manual)))
+            b.addAction(action("id.apu.musecontrol.DL_CANCEL", "Batalkan")) }
         if (retry) b.addAction(action("id.apu.musecontrol.DL_RETRY", "Coba lagi akun ${job.label}"))
         runCatching { nm.notify(job.id, b.build()) }
     }
@@ -483,13 +752,38 @@ open class SlotActivity : Activity() {
         downloadReceiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 val id = i.getIntExtra("dlId", -1); val job = downloadJobs[id] ?: return
-                if (i.action?.endsWith("DL_CANCEL") == true)
-                    downloadCancel[id]?.set(true)
-                else if (job.accountId == accountId) startDownload(job)
+                when {
+                    i.action?.endsWith("DL_CANCEL") == true -> {
+                        // Loop20 batal notifikasi membunuh
+                        // restart aging pending, bukan cuma
+                        // socket; bar jujur membatalkan.
+                        downloadRestart.remove(id)
+                        if (downloadUiJobId == id)
+                            updateDownloadBar(job, "membatalkan",
+                                downloadUiDone, downloadUiTotal)
+                        downloadCancel[id]?.set(true) }
+                    i.action?.endsWith("DL_PAUSE") == true -> {
+                        downloadManualPaused[id]?.set(true)
+                        if (downloadUiJobId == id &&
+                            downloadUiState == "jalan")
+                            updateDownloadBar(job, "dijeda",
+                                downloadUiDone, downloadUiTotal,
+                                android.os.SystemClock
+                                    .elapsedRealtime()) }
+                    i.action?.endsWith("DL_RESUME") == true -> {
+                        downloadManualPaused[id]?.set(false)
+                        if (downloadUiJobId == id &&
+                            downloadUiState == "dijeda")
+                            updateDownloadBar(job, "jalan",
+                                downloadUiDone, downloadUiTotal) }
+                    job.accountId == accountId -> startDownload(job)
+                }
             }
         }
         registerReceiver(downloadReceiver, IntentFilter().apply {
             addAction("id.apu.musecontrol.DL_CANCEL")
+            addAction("id.apu.musecontrol.DL_PAUSE")
+            addAction("id.apu.musecontrol.DL_RESUME")
             addAction("id.apu.musecontrol.DL_RETRY") },
             Context.RECEIVER_NOT_EXPORTED)
     }
@@ -510,17 +804,35 @@ open class SlotActivity : Activity() {
     private fun startDownload(job: DownloadJob) {
         ensureDownloadReceiver(); downloadJobs[job.id] = job
         val cancel = AtomicBoolean(false); downloadCancel[job.id] = cancel
+        downloadManualPaused[job.id] = AtomicBoolean(false)
         val a = account; val f = forwarder
+        val gateGen = exitGateGeneration
         // Exit mati = gagal tertutup, tidak pernah dialihkan IP asli.
-        if (job.accountId != accountId || (a.type != "none" && (f == null || f.blocked))) {
+        if (job.accountId != accountId || gateHeld("download", gateGen)) {
+            hideDownloadBar(job.id)
             notifyDownload(job, "Unduhan akun ${job.label} diblokir",
                 "Exit akun ${job.label} tidak tersedia. Coba lagi dari akun yang sama.",
                 retry = true); return
         }
+        // Loop9 dedupe: retry download sama saat masih jalan
+        // tidak bikin antrean/thread kedua.
+        val dlKey = retryDedupeKey(job.accountId,
+            "download:${job.id}", gateGen)
+        if (!activeDownloadKeys.add(dlKey)) {
+            AppLog.add(this, "INFO", "unduh", job.accountId,
+                "retry unduhan duplikat akun ${job.label} diabaikan, yang jalan tetap satu")
+            return
+        }
+        downloadActiveIds.add(job.id)
         val rawName = URLUtil.guessFileName(job.url, job.cd, job.mime)
             .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "unduhan" }
         Toast.makeText(this, "Mengunduh $rawName akun ${job.label} ke Download/Muse Control",
             Toast.LENGTH_SHORT).show()
+        // Restart aging: label Mengunduh ulang 0,0 tetap
+        // sampai progres pertama, tidak ditimpa jalan 0 MB.
+        if (!(downloadUiJobId == job.id &&
+                downloadUiState == "mengunduh-ulang"))
+            updateDownloadBar(job, "jalan", 0L, 0L)
         thread(isDaemon = true) {
             var uri: Uri? = null
             runCatching {
@@ -529,9 +841,15 @@ open class SlotActivity : Activity() {
                     var current = job.url; var redirects = 0
                     while (true) {
                         if (cancel.get()) error("dibatalkan")
-                        if (a.type != "none" && (forwarder == null || forwarder!!.blocked))
+                        // Loop9: tiap hop redirect/resume izin
+                        // ulang akun+generasi + https, exit sama.
+                        if (!redirectGatePermit(
+                                exitGateSingleFlightKey(job.accountId, gateGen),
+                                exitGateSingleFlightKey(accountId,
+                                    exitGateGeneration),
+                                gateAllows("redirect", gateGen),
+                                current.startsWith("https://")))
                             error("exit mati di tengah unduhan")
-                        require(current.startsWith("https://")) { "unduhan non-https ditolak" }
                         val conn = if (a.type == "none")
                             URL(current).openConnection() as HttpURLConnection
                         else URL(current).openConnection(Proxy(Proxy.Type.HTTP,
@@ -570,23 +888,164 @@ open class SlotActivity : Activity() {
                             MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                             ?: error("folder Download tidak bisa ditulis")
                         var done = 0L; var lastPct = -1
+                        // Loop16 pause hanya resumable
+                        // (Accept-Ranges), hysteresis anti-flap,
+                        // resume izin ulang akun+generasi+gerbang.
+                        val resumable = conn.getHeaderField(
+                            "Accept-Ranges")?.contains("bytes",
+                            ignoreCase = true) == true
+                        var dlPaused = false
+                        var fgIdleSince = 0L
+                        // Loop17 kepemilikan jeda + aging.
+                        var manualNotified = false
+                        var resumeQueueNotified = false
+                        var autoPausedSince = 0L
+                        var agingNotified = false
                         contentResolver.openOutputStream(uri!!)?.use { out ->
                             conn.inputStream.use { inp ->
                                 val buf = ByteArray(64 * 1024)
                                 while (true) {
                                     if (cancel.get()) error("dibatalkan")
-                                    if (a.type != "none" &&
-                                        (forwarder == null || forwarder!!.blocked))
+                                    if (!gateAllows("download", gateGen))
                                         error("exit mati di tengah unduhan")
+                                    val nowMs = android.os.SystemClock
+                                        .elapsedRealtime()
+                                    val fgLoading = !loadingFinished
+                                    if (fgLoading) fgIdleSince = 0L
+                                    else if (fgIdleSince == 0L)
+                                        fgIdleSince = nowMs
+                                    val manualPaused =
+                                        downloadManualPaused[job.id]
+                                            ?.get() == true
+                                    if (manualPaused) {
+                                        if (!manualNotified) {
+                                            manualNotified = true
+                                            resumeQueueNotified = false
+                                            updateDownloadBar(job,
+                                                "dijeda", done, total,
+                                                nowMs)
+                                            notifyDownload(job,
+                                                "Unduhan dijeda",
+                                                downloadManualPauseLabel(
+                                                    job.label) + " · " +
+                                                    downloadMbLabel(
+                                                        done, total),
+                                                if (total > 0)
+                                                    (done * 100 /
+                                                        total).toInt()
+                                                else 0) }
+                                        Thread.sleep(200)
+                                        continue }
+                                    if (manualNotified) {
+                                        manualNotified = false
+                                        // Lanjut manual saat
+                                        // foreground sibuk =
+                                        // antre giliran berlabel.
+                                        if (fgLoading &&
+                                            !resumeQueueNotified) {
+                                            resumeQueueNotified = true
+                                            notifyDownload(job,
+                                                "Unduhan menunggu",
+                                                downloadResumeQueueLabel(
+                                                    job.label),
+                                                if (total > 0)
+                                                    (done * 100 /
+                                                        total).toInt()
+                                                else 0) } }
+                                    when (downloadPauseDecision(
+                                            fgLoading, resumable,
+                                            if (fgLoading &&
+                                                loadingStartedAt > 0L)
+                                                nowMs - loadingStartedAt
+                                            else 0L, dlPaused,
+                                            if (fgIdleSince > 0L)
+                                                nowMs - fgIdleSince
+                                            else 0L)) {
+                                        "pause" -> {
+                                            if (!dlPaused) {
+                                                dlPaused = true
+                                                updateDownloadBar(job,
+                                                    "dijeda", done,
+                                                    total, nowMs)
+                                                notifyDownload(job,
+                                                    "Unduhan dijeda",
+                                                    downloadPauseLabel(
+                                                        job.label,
+                                                        accountLabel),
+                                                    if (total > 0)
+                                                        (done * 100 /
+                                                            total).toInt()
+                                                    else 0) }
+                                            if (autoPausedSince == 0L)
+                                                autoPausedSince = nowMs
+                                            if (!agingNotified &&
+                                                downloadPauseAgingAction(
+                                                    false,
+                                                    nowMs -
+                                                        autoPausedSince) ==
+                                                    "tawarkan-lanjut-batal") {
+                                                agingNotified = true
+                                                updateDownloadBar(job,
+                                                    "kedaluwarsa",
+                                                    done, total,
+                                                    autoPausedSince)
+                                                notifyDownload(job,
+                                                    "Unduhan dijeda lama",
+                                                    downloadAgingExpiredLabel(job.label) + " " +
+                                                        downloadAgingExpiredShortLabel() +
+                                                        " · " +
+                                                        downloadMbLabel(
+                                                            done, total),
+                                                    if (total > 0)
+                                                        (done * 100 /
+                                                            total).toInt()
+                                                    else 0) }
+                                            Thread.sleep(200)
+                                            continue }
+                                        "resume" -> {
+                                            // Loop19 aging kedaluwarsa
+                                            // = keputusan pengguna
+                                            // (Unduh ulang/Batalkan),
+                                            // tidak lanjut otomatis
+                                            // diam-diam.
+                                            if (agingNotified) {
+                                                Thread.sleep(200)
+                                                continue }
+                                            if (!downloadResumeAllowed(
+                                                    job.accountId ==
+                                                        accountId,
+                                                    gateGen ==
+                                                        exitGateGeneration,
+                                                    gateAllows("download",
+                                                        gateGen)))
+                                                error("exit mati di tengah unduhan")
+                                            dlPaused = false
+                                            updateDownloadBar(job,
+                                                "jalan", done, total)
+                                            autoPausedSince = 0L
+                                            agingNotified = false
+                                            notifyDownload(job,
+                                                "Unduhan dilanjutkan",
+                                                downloadResumeLabel(
+                                                    job.label),
+                                                if (total > 0)
+                                                    (done * 100 /
+                                                        total).toInt()
+                                                else 0) }
+                                    }
                                     val n = inp.read(buf); if (n < 0) break
                                     out.write(buf, 0, n); done += n
                                     val pct = if (total > 0)
                                         (done * 100 / total).toInt() else 0
                                     if (pct != lastPct && pct % 5 == 0) {
                                         lastPct = pct
+                                        updateDownloadBar(job,
+                                            "jalan", done, total)
                                         notifyDownload(job,
                                             "Mengunduh akun ${job.label}: $name",
-                                            "Download/Muse Control · $pct% · akun asal ${job.label}",
+                                            "Download/Muse Control · $pct% · " +
+                                                downloadMbLabel(done, total) +
+                                                " · akun asal ${job.label}",
                                             pct)
                                     }
                                 }
@@ -598,14 +1057,28 @@ open class SlotActivity : Activity() {
                         AppLog.add(applicationContext, "INFO", "unduh", job.accountId,
                             "unduhan selesai lewat exit akun ${job.label}: $name")
                         cleanupLater()
+                        hideDownloadBar(job.id)
                         notifyDownload(job, "Unduhan akun ${job.label} selesai",
                             "$name · Download/Muse Control · akun asal ${job.label}", 100)
                         break
                     }
-                } finally { downloadSlots.release() }
+                } finally { downloadSlots.release(); activeDownloadKeys.remove(dlKey) }
             }.onFailure { e ->
+                activeDownloadKeys.remove(dlKey)
+                // Loop19 unduh ulang aging: parsial dibuang di
+                // bawah, mulai nol lewat gerbang sekarang;
+                // bukan label batal, bukan resume lama.
+                if (downloadRestartAfterCancel(
+                        downloadRestart.remove(job.id),
+                        downloadUiState == "membatalkan")) {
+                    uri?.let { runCatching {
+                        contentResolver.delete(it, null, null) } }
+                    cleanupLater()
+                    handler.post { startDownload(job) }
+                    return@onFailure }
                 uri?.let { runCatching { contentResolver.delete(it, null, null) } }
                 cleanupLater()
+                hideDownloadBar(job.id)
                 val cancelled = cancel.get()
                 AppLog.add(applicationContext, "WARN", "unduh", job.accountId,
                     "unduhan akun ${job.label} ${if (cancelled) "dibatalkan" else "gagal tertutup"}: ${e.javaClass.simpleName}")
@@ -648,7 +1121,60 @@ open class SlotActivity : Activity() {
      *  lama invalidasi, jangan wariskan ke orang berikutnya. */
     private fun invalidateIdentityCache(event: String) {
         Avatars.cancelPending(applicationContext, accountId, event)
+        // Loop10: registrasi SW+cache situs lama dibersihkan
+        // background saat logout/ganti identitas (tanpa isi
+        // akun lama tampil sekilas, UI tidak diblokir).
+        if (serviceWorkerCleanupOn(event)) {
+            // Loop11: cleanup TERverifikasi (Promise selesai)
+            // sebelum load baru; pending=skeleton Menyiapkan
+            // sesi, timeout 8dtk=kunci sebab manusia, tanpa
+            // polling, isi akun lama tidak kilas.
+            status.text = sessionPreparingLabel(accountLabel)
+            status.contentDescription = status.text
+            swCleanupPending = true
+            val gen = ++swCleanupGen
+            handler.postDelayed({
+                if (swCleanupGen == gen && swCleanupPending &&
+                        swCleanupGate(true, false, true) == "kunci") {
+                    status.text = sessionNotReadyLabel(accountLabel)
+                    status.contentDescription = status.text
+                    AppLog.add(applicationContext, "WARN", "sesi",
+                        accountId, "cleanup sesi belum terverifikasi: $event")
+                } }, 8_000)
+            val js = "(async()=>{try{" +
+                "if(navigator.serviceWorker){const rs=await " +
+                "navigator.serviceWorker.getRegistrations();" +
+                "await Promise.all(rs.map(r=>r.unregister()));}" +
+                "if(window.caches){const ks=await caches.keys();" +
+                "await Promise.all(ks.map(k=>caches.delete(k)));}" +
+                "return 'bersih'}catch(e){return 'gagal'}})()"
+            val w = web
+            if (w == null) { swCleanupPending = false }
+            else runCatching { w.evaluateJavascript(js) { v ->
+                if (swCleanupGen == gen) {
+                    if (v?.contains("bersih") == true &&
+                            swCleanupGate(true, true, false) == "buka") {
+                        swCleanupPending = false
+                        AppLog.add(applicationContext, "INFO", "sesi",
+                            accountId, "service worker bersih terverifikasi: $event")
+                    } else {
+                        status.text = sessionNotReadyLabel(accountLabel)
+                        status.contentDescription = status.text } } } }
+            AppLog.add(applicationContext, "INFO", "sesi", accountId,
+                "service worker dibersihkan: $event")
+        }
         if (!identityChangeInvalidates(event)) return
+        identityValid = false
+        // Loop18 logout/ganti identitas: antre retry lama
+        // dibuang, download berpesan, latar diam.
+        if (pendingRetryChannels.isNotEmpty()) {
+            val staleMsg = if ("download" in pendingRetryChannels)
+                dispatchStaleLabel("download", accountLabel) else ""
+            pendingRetryChannels.clear(); pendingRetrySince.clear()
+            if (staleMsg.isNotBlank()) {
+                status.text = staleMsg
+                status.contentDescription = staleMsg
+                status.announceForAccessibility(staleMsg) } }
         Avatars.delete(applicationContext, accountId)
         QuotaCache.delete(applicationContext, accountId)
         File(filesDir, "webstate_$accountId").delete()
@@ -712,6 +1238,7 @@ open class SlotActivity : Activity() {
     }
 
     private fun captureAvatar(w: WebView) {
+        if (gateHeld("avatar")) return
         if (!prefetchOk(avatarForceRefresh)) return
         val now = System.currentTimeMillis()
         val delay = probeDelayMs(pageReadyAt, now, avatarForceRefresh)
@@ -771,6 +1298,7 @@ open class SlotActivity : Activity() {
     private var lastQuotaAt = 0L
     /** Quota dari Settings/Usage akun ini sendiri; tanpa navigasi paksa. */
     private fun captureQuota(w: WebView, force: Boolean = false) {
+        if (gateHeld("kuota")) return
         if (!prefetchOk(force || usageMode)) return
         val now = System.currentTimeMillis()
         val delay = probeDelayMs(pageReadyAt, now, force || usageMode)
@@ -786,8 +1314,15 @@ open class SlotActivity : Activity() {
             return
         }
         lastQuotaAt = now
+        val quotaGen = exitGateGeneration
+        val quotaKey = exitGateSingleFlightKey(accountId, quotaGen)
         runCatching {
             w.evaluateJavascript(QUOTA_JS) { raw ->
+                // Loop8: hasil kuota generasi basi dibuang.
+                if (!retryGatePermit("kuota", quotaKey,
+                        exitGateSingleFlightKey(accountId,
+                            exitGateGeneration),
+                        gateAllows("kuota", quotaGen))) return@evaluateJavascript
                 runCatching {
                     val inner = if (raw != null && raw.startsWith("\""))
                         JSONObject("{\"v\":" + raw + "}").getString("v") else raw ?: ""
@@ -941,12 +1476,21 @@ open class SlotActivity : Activity() {
                     AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: url-ditolak")
                     return
                 }
-                if (account.type != "none" && forwarder == null) {
-                    AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: proxy-belum-siap")
+                if (gateHeld("avatar")) {
+                    AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: gerbang-exit-tertutup")
                     return
                 }
+                val avatarGen = exitGateGeneration
+                val avatarKey = exitGateSingleFlightKey(accountId, avatarGen)
                 thread {
                     val ok = runCatching {
+                        // Loop8: cek ulang izin saat dispatch;
+                        // gerbang terkunci/pindah akun = batal.
+                        if (!retryGatePermit("avatar", avatarKey,
+                                exitGateSingleFlightKey(accountId,
+                                    exitGateGeneration),
+                                gateAllows("avatar", avatarGen)))
+                            error("gerbang-tertutup")
                         val conn = if (account.type == "none") URL(url).openConnection()
                             else URL(url).openConnection(Proxy(Proxy.Type.HTTP,
                                 InetSocketAddress("127.0.0.1", forwarder!!.port)))
@@ -954,6 +1498,12 @@ open class SlotActivity : Activity() {
                         CookieManager.getInstance().getCookie(url)?.let { conn.setRequestProperty("Cookie", it) }
                         conn.getInputStream().use { input ->
                             val bytes = input.readBytes()
+                            // Loop8: hasil lama tidak menimpa akun baru.
+                            if (!retryGatePermit("avatar", avatarKey,
+                                    exitGateSingleFlightKey(accountId,
+                                        exitGateGeneration),
+                                    gateAllows("avatar", avatarGen)))
+                                error("hasil-basi")
                             Avatars.saveBytes(applicationContext, accountId, bytes,
                                 Avatars.pendingStateOf(accountId))
                         }
@@ -1111,8 +1661,6 @@ open class SlotActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        // Thumbnail Recents slot tidak menampilkan isi akun.
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         cleanupLater()
         openStartedAt = System.currentTimeMillis()
         val requested = Account.from(JSONObject(intent.getStringExtra("account")!!))
@@ -1124,6 +1672,19 @@ open class SlotActivity : Activity() {
         avatarForceRefresh = intent.getBooleanExtra("refreshAvatar", false)
         accountId = a.id
         accountLabel = a.label
+        // Privasi Recents saja, screenshot/record user TIDAK
+        // diblokir (FLAG_SECURE lama bikin slot hitam total di
+        // screen record). API 33+ thumbnail Recents dimatikan;
+        // di bawah itu tidak ada jaminan thumbnail — disebut
+        // jujur di log, bukan pura-pura aman.
+        if (Build.VERSION.SDK_INT >= 33) {
+            runCatching { setRecentsScreenshotEnabled(false) }
+            AppLog.add(this, "INFO", "slot", a.id,
+                "privasi Recents: thumbnail dimatikan (API ${Build.VERSION.SDK_INT}), " +
+                "screenshot/record user tetap bisa")
+        } else AppLog.add(this, "WARN", "slot", a.id,
+            "privasi Recents: API ${Build.VERSION.SDK_INT} < 33, thumbnail Recents " +
+            "tidak bisa dimatikan (fallback jujur), screenshot/record user tetap bisa")
         prevAccountId = intent.getStringExtra("prevAccountId") ?: ""
         prevAccountLabel = intent.getStringExtra("prevAccountLabel") ?: ""
         // Process death/rotasi: state tersimpan akun lain ditolak,
@@ -1168,9 +1729,102 @@ open class SlotActivity : Activity() {
             setOnClickListener { tick()
                 AppLog.add(this@SlotActivity, "INFO", "halaman", accountId,
                     "refresh-alasan: manual")
-                web?.reload() }
+                if (!gateHeld("load")) web?.reload() }
         })
         root.addView(bar)
+        disconnectBannerView = TextView(this).apply {
+            visibility = android.view.View.GONE
+            // Loop9 banner view fokusabel sendiri (48dp),
+            // muncul tidak mencuri fokus TalkBack.
+            isFocusable = true
+            importantForAccessibility =
+                android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            minHeight = (48 * resources.displayMetrics.density).toInt()
+            setPadding(16, 10, 16, 10); textSize = 13f
+            accessibilityLiveRegion = android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setBackgroundColor(materialYouColor(this@SlotActivity, "surface"))
+            setTextColor(materialYouColor(this@SlotActivity, "onSurface")) }
+        root.addView(disconnectBannerView)
+        // Loop4: bar picker (progress+batal 48dp) dan chip draft
+        // (sisip/ganti/buang/urungkan 48dp), sembunyi saat kosong.
+        val d4 = resources.displayMetrics.density
+        pickerBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            visibility = android.view.View.GONE
+            setPadding(16, 4, 8, 4)
+            setBackgroundColor(materialYouColor(this@SlotActivity, "surface")) }
+        pickerText = TextView(this).apply { textSize = 13f
+            accessibilityLiveRegion =
+                android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setTextColor(materialYouColor(this@SlotActivity, "onSurface")) }
+        pickerBar?.addView(pickerText, LinearLayout.LayoutParams(0, -2, 1f))
+        pickerBar?.addView(Button(this).apply { text = "Batalkan salin"
+            contentDescription = "Batalkan salin file untuk akun ${a.label}"
+            minHeight = (48 * d4).toInt()
+            setOnClickListener { tick(); pickerCancel.set(true) } })
+        root.addView(pickerBar)
+        // Loop19 bar unduhan in-app: satu slot aksi lebar kunci
+        // label terpanjang, Batalkan slot sekunder, 48dp,
+        // fokus tetap (view sama, label/semantics saja berubah,
+        // update tidak pernah requestFocus/mencuri fokus).
+        downloadBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            visibility = android.view.View.GONE
+            setPadding(16, 4, 8, 4)
+            setBackgroundColor(materialYouColor(
+                this@SlotActivity, "surface")) }
+        downloadBarText = TextView(this).apply { textSize = 13f
+            maxLines = 2
+            setTextColor(materialYouColor(
+                this@SlotActivity, "onSurface")) }
+        downloadBar?.addView(downloadBarText,
+            LinearLayout.LayoutParams(0, -2, 1f))
+        downloadPauseBtn = Button(this).apply {
+            text = downloadPauseButtonWidthLabel()
+            minHeight = (48 * d4).toInt()
+            minWidth = (176 * d4).toInt()
+            maxLines = 1
+            setOnClickListener { tick(); onDownloadPauseTap() } }
+        downloadBar?.addView(downloadPauseBtn)
+        downloadCancelBtn = Button(this).apply {
+            text = "Batalkan"
+            contentDescription = "Batalkan unduhan"
+            minHeight = (48 * d4).toInt()
+            maxLines = 1
+            setOnClickListener { tick(); onDownloadCancelTap() } }
+        downloadBar?.addView(downloadCancelBtn)
+        root.addView(downloadBar)
+        draftChipBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+            setPadding(16, 8, 16, 8)
+            setBackgroundColor(materialYouColor(this@SlotActivity, "surface")) }
+        draftChipText = TextView(this).apply { textSize = 13f
+            accessibilityLiveRegion =
+                android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setTextColor(materialYouColor(this@SlotActivity, "onSurface")) }
+        draftChipBar?.addView(draftChipText)
+        val draftActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL }
+        listOf("Sisipkan" to "sisip", "Ganti" to "ganti",
+                "Buang" to "buang").forEach { (label, mode) ->
+            draftActions.addView(Button(this).apply { text = label
+                contentDescription = when (mode) {
+                    "sisip" -> "Sisipkan draf"
+                    "ganti" -> "Ganti isi dengan draf"
+                    else -> "Buang draf" }
+                minHeight = (48 * d4).toInt()
+                setOnClickListener { tick(); applyDraftChip(mode) } }) }
+        draftUndoButton = Button(this).apply { text = "Urungkan"
+            contentDescription = "Urungkan draf"
+            minHeight = (48 * d4).toInt()
+            visibility = android.view.View.GONE
+            setOnClickListener { tick(); undoDraftChip() } }
+        draftActions.addView(draftUndoButton)
+        draftChipBar?.addView(draftActions)
+        root.addView(draftChipBar)
         setContentView(root)
         if (a.type == "none") {
             if (unlockMode) { unlockStart(); if (!a.strict) load(a) }
@@ -1187,6 +1841,216 @@ open class SlotActivity : Activity() {
     }
 
     private lateinit var account: Account
+    private var disconnectBannerView: TextView? = null
+    // Loop4 gerbang exit nyata: satu pintu load/avatar/kuota/
+    // download, terikat akun+generasi slot. Gagal/ganti/renderer
+    // crash mengunci lagi; respons generasi basi dibuang.
+    @Volatile private var exitGateState = "terkunci"
+    @Volatile private var exitGateGeneration = 0
+    @Volatile private var exitGateAccountId = ""
+    @Volatile private var exitGateTimedOutGen = -1
+    private val exitCheckInFlight = AtomicBoolean(false)
+    // Loop5: umur verifikasi hanya label status, bukan izin.
+    @Volatile private var exitVerifiedAtMs = 0L
+    private var lastRetryAnnounce: String? = null
+    // Loop9: kanal retry tertahan gerbang (dedupe set, label
+    // statis) + download aktif per akun+sebab+generasi.
+    private val pendingRetryChannels =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    // Loop10: umur antre per kanal buat prioritas+aging nyata.
+    private val pendingRetrySince =
+        java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile private var pendingConnectedAnnounce = false
+    @Volatile private var connectedAnnouncedGen = -1
+    @Volatile private var identityValid = true
+    // Loop19 token bounded: key -> waktu klaim monotonik,
+    // dibersihkan saat klaim berikut (tanpa timer).
+    private val announceClaimedKeys =
+        java.util.Collections.synchronizedMap(
+            mutableMapOf<String, Long>())
+    @Volatile private var anchorRestored = false
+    // Loop11 SW cleanup terverifikasi sebelum load baru.
+    @Volatile private var swCleanupPending = false
+    @Volatile private var swCleanupGen = 0
+    private val activeDownloadKeys =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private var cachedPageTitle = ""
+    private var cachedPageTitleAt = 0L
+    private var lastRetryAnnounceAt = 0L
+    private fun announceConnectedAfterFocus(timedOut: Boolean) {
+        // Loop18 klaim token atomik kejadian+akun+generasi:
+        // callback fokus vs timeout, pemenang saja bicara.
+        val tokenKey = announceTokenKey("terhubung", accountId,
+            exitGateGeneration)
+        synchronized(announceClaimedKeys) {
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            val pruned = announceTokenPrune(
+                announceClaimedKeys.toMap(), nowMs)
+            announceClaimedKeys.clear()
+            announceClaimedKeys.putAll(pruned)
+            if (!announceTokenClaim(
+                    tokenKey in announceClaimedKeys)) return
+            announceClaimedKeys[tokenKey] = nowMs }
+        if (!pendingConnectedAnnounce) return
+        val msg = connectedAnnounceAfterFocus(accountLabel,
+            focusLanded = !timedOut, timedOut = timedOut,
+            restored = anchorRestored,
+            alreadyAnnounced =
+                connectedAnnouncedGen == exitGateGeneration)
+            ?: return
+        pendingConnectedAnnounce = false
+        connectedAnnouncedGen = exitGateGeneration
+        lastRetryAnnounce = msg
+        lastRetryAnnounceAt = System.currentTimeMillis()
+        status.contentDescription = msg
+        status.announceForAccessibility(msg)
+    }
+    private fun announceRetryOnce(outcome: String) {
+        // Loop10: berhasil diumumkan sesudah fokus jangkar/judul
+        // mendarat (onPageFinished), batas 3dtk polite sekali.
+        if (outcome == "berhasil") {
+            pendingConnectedAnnounce = true
+            anchorRestored = false
+            handler.postDelayed(
+                { announceConnectedAfterFocus(timedOut = true) },
+                3_000)
+            return
+        }
+        val msg = retryAnnounceAfter(accountLabel, outcome) ?: return
+        val now = System.currentTimeMillis()
+        if (!retryAnnounceShouldSend(lastRetryAnnounce, msg,
+                now - lastRetryAnnounceAt)) return
+        lastRetryAnnounce = msg; lastRetryAnnounceAt = now
+        status.contentDescription = msg
+        if (outcome == "gagal") {
+            status.isFocusable = true; status.requestFocus() }
+        status.announceForAccessibility(msg)
+    }
+    private fun gateAllows(path: String,
+                           gen: Int = exitGateGeneration): Boolean {
+        if (!::account.isInitialized) return false
+        return exitGatePathAllowed(path,
+            account.type != "none" || account.strict, exitGateState,
+            forwarder != null && forwarder?.blocked != true,
+            lastExit != null, exitGateAccountId == accountId,
+            gen == exitGateGeneration)
+    }
+    /** true = ditahan gerbang. Avatar/kuota latar diam (cukup
+     *  log), load/download bicara sebab manusia tanpa IP/proxy. */
+    private fun gateHeld(path: String,
+                         gen: Int = exitGateGeneration): Boolean {
+        if (gateAllows(path, gen)) return false
+        AppLog.add(applicationContext, "WARN", "proxy", accountId,
+            "$path ditahan gerbang exit akun $accountLabel " +
+            "(keadaan $exitGateState), nol fallback IP asli")
+        if (path in listOf("avatar", "kuota", "download")) {
+            pendingRetryChannels.add(path)
+            pendingRetrySince.putIfAbsent(path,
+                System.currentTimeMillis()) }
+        if (!exitGatePathSilent(path)) {
+            val queue = retryQueueLabel(accountLabel,
+                pendingRetryChannels.toList())
+            val label = exitGateSkeletonLabel(accountLabel,
+                exitGateState) +
+                if (queue.isBlank()) "" else " $queue"
+            status.text = label
+            status.contentDescription = label
+        }
+        return true
+    }
+    /** Loop10 dispatch antre prioritas lintas kanal: urutan
+     *  retryQueueOrder (download>kuota>avatar+aging), izin
+     *  akun+generasi+gate dicek ulang saat dispatch. Kanal
+     *  avatar/kuota tanpa WebView tetap antre sampai halaman
+     *  selesai; download jalan dari job tersimpan akun ini. */
+    private fun dispatchPendingRetry() {
+        if (pendingRetryChannels.isEmpty()) return
+        val now = System.currentTimeMillis()
+        // Loop13 urutan dari antre bersama (dedupe+cap3+
+        // aging), dispatch tetap di slot pemilik item.
+        val order = sharedQueueOrder(pendingRetryChannels.map {
+            Triple(accountId, it,
+                now - (pendingRetrySince[it] ?: now)) })
+            .map { it.second }
+        val gen = exitGateGeneration
+        val key = exitGateSingleFlightKey(accountId, gen)
+        for (channel in order) {
+            // Loop18 satu titik keputusan dispatch: antre
+            // basi (akun/generasi/logout=gerbang terkunci)
+            // dibuang di sini, bukan dijalankan.
+            if (!dispatchQueueItemAllowed(accountId, accountId,
+                    gen == exitGateGeneration, identityValid)) {
+                pendingRetryChannels.remove(channel)
+                pendingRetrySince.remove(channel)
+                val staleMsg = dispatchStaleLabel(channel,
+                    accountLabel)
+                if (staleMsg.isNotBlank()) {
+                    status.text = staleMsg
+                    status.contentDescription = staleMsg
+                    status.announceForAccessibility(staleMsg) }
+                continue }
+            if (!retryDispatchPermit(channel, key,
+                    exitGateSingleFlightKey(accountId,
+                        exitGateGeneration),
+                    gateAllows(channel, gen),
+                    channel in pendingRetryChannels) ||
+                !sharedQueueDispatchPermit(accountId, gen,
+                    accountId, exitGateGeneration,
+                    gateAllows(channel, gen),
+                    channel in pendingRetryChannels,
+                    pendingRetryChannels.size)) continue
+            val w = web
+            when (channel) {
+                "download" -> {
+                    val jobs = downloadJobs.values.filter {
+                        it.accountId == accountId }
+                    if (jobs.isEmpty()) {
+                        pendingRetryChannels.remove(channel)
+                        pendingRetrySince.remove(channel)
+                    } else {
+                        pendingRetryChannels.remove(channel)
+                        pendingRetrySince.remove(channel)
+                        jobs.forEach { startDownload(it) } } }
+                "kuota" -> if (w != null) {
+                    pendingRetryChannels.remove(channel)
+                    pendingRetrySince.remove(channel)
+                    captureQuota(w) }
+                "avatar" -> if (w != null) {
+                    pendingRetryChannels.remove(channel)
+                    pendingRetrySince.remove(channel)
+                    captureAvatar(w) }
+            }
+        }
+        if (order.isNotEmpty()) AppLog.add(applicationContext,
+            "INFO", "proxy", accountId,
+            "antre retry dispatch urutan ${order.joinToString(",")} akun $accountLabel")
+    }
+    /** Loop10 batal antre eksplisit: yang menunggu dibatalkan
+     *  beneran (bukan label disembunyikan), disebut sekali. */
+    private fun cancelPendingRetryQueue() {
+        if (pendingRetryChannels.isEmpty()) return
+        pendingRetryChannels.clear(); pendingRetrySince.clear()
+        val msg = retryQueueCancelLabel(accountLabel)
+        status.text = msg; status.contentDescription = msg
+        status.announceForAccessibility(msg)
+        AppLog.add(applicationContext, "INFO", "proxy", accountId, msg)
+    }
+    // Loop4 picker progress/cancel + chip draft sisip/ganti/buang.
+    private val pickerCancel = AtomicBoolean(false)
+    @Volatile private var pickerDoneFiles = 0
+    private var pickerBar: LinearLayout? = null
+    private var pickerText: TextView? = null
+    private var draftChipBar: LinearLayout? = null
+    private var draftChipText: TextView? = null
+    private var draftUndoButton: Button? = null
+    private var pendingDraft = ""
+    private var pendingDraftChat = ""
+    private var pendingDraftAt = 0L
+    private var draftUndoKind = ""
+    private var draftUndoText = ""
+    private var draftUndoChat = ""
+    private var draftUndoAt = 0L
+    private var rendererCrashes = 0
     private var forwarder: Forwarder? = null
     private var retry: Button? = null
     private var retryStop: Button? = null
@@ -1249,7 +2113,7 @@ open class SlotActivity : Activity() {
             // polite tidak spam tiap hitungan).
             status.text = "$accountLabel | $label"
             loadingText?.text = label
-            handler.postDelayed(this, 250L)
+            handler.postDelayed(this, 1000L)
         }
     }
     /** Backoff terjadwal otomatis + hitung mundur angka lebar
@@ -1333,6 +2197,9 @@ open class SlotActivity : Activity() {
             isEnabled = loadingRetryAllowed(exitRetryAttempts)
             text = if (isEnabled) "Coba lagi" else "Coba lagi habis"
         }
+        // Batal/tunda: fokus balik pemicu, tanpa pengumuman ekstra.
+        if (retryFocusAfter("batal") == "pemicu")
+            (retry ?: loadingRetry)?.requestFocus()
     }
     private fun cancelRetryCountdown() {
         retryPending?.let { handler.removeCallbacks(it) }
@@ -1346,8 +2213,8 @@ open class SlotActivity : Activity() {
         loadingText?.accessibilityLiveRegion =
             android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private var loadingStartedAt = 0L
-    private var loadingFinished = true
+    @Volatile private var loadingStartedAt = 0L
+    @Volatile private var loadingFinished = true
     private val loadingTimeout = Runnable {
         if (skeletonTimedOut(loadingStartedAt,
                 android.os.SystemClock.elapsedRealtime(), loadingFinished)) {
@@ -1406,6 +2273,191 @@ open class SlotActivity : Activity() {
         }
         handler.removeCallbacks(loadingTimeout)
         handler.postDelayed(loadingTimeout, SKELETON_TIMEOUT_MS)
+    }
+
+    /** Banner putus per akun ini saja; akun lain tidak ikut. */
+    private var lastDisconnectMsg: String? = null
+    private fun showDisconnect(kind: String) {
+        val msg = disconnectBanner(accountLabel, kind, lastStatusLine())
+        if (!disconnectBannerChanged(lastDisconnectMsg, msg) &&
+            disconnectBannerView?.visibility == android.view.View.VISIBLE) return
+        lastDisconnectMsg = msg
+        disconnectBannerView?.apply { text = msg; contentDescription = msg
+            visibility = android.view.View.VISIBLE }
+        status.text = msg
+    }
+    private fun hideDisconnect() {
+        lastDisconnectMsg = null
+        disconnectBannerView?.visibility = android.view.View.GONE
+    }
+    /** Ketikan composer disimpan per akun (file app privat),
+     *  dipulihkan hanya kalau composer kosong: putus/reload/
+     *  renderer mati tidak menghapus ketikan, tidak menimpa
+     *  ketikan baru, tidak kebawa akun lain. */
+    private fun captureDraft(w: WebView) {
+        runCatching { w.evaluateJavascript(
+            "(function(){var e=document.activeElement;" +
+            "var t=(e&&(e.value||e.innerText))||'';" +
+            "if(!t){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "t=c?(c.value||c.innerText||''):''}return t})()") { v ->
+            val text = runCatching { org.json.JSONTokener(v).nextValue() as? String }
+                .getOrNull().orEmpty()
+            if (text.isNotBlank()) {
+                val capped = draftCapped(text)
+                val f = File(filesDir, "draft_$accountId")
+                val chatKey = w.url.orEmpty().substringBefore('?')
+                val bound = "v3\t$accountId\t${System.currentTimeMillis()}\t$chatKey\n$capped"
+                Thread { runCatching { f.writeText(bound) } }.start()
+            }
+        } }
+    }
+    private fun restoreDraft(w: WebView) {
+        val f = File(filesDir, "draft_$accountId")
+        if (!f.exists()) return
+        val raw = runCatching { f.readText() }.getOrDefault("")
+        if (raw.isBlank()) return
+        var text = raw; var savedAt = 0L
+        if (raw.startsWith("v3\t")) {
+            val head = raw.substringBefore('\n').split("\t", limit = 4)
+            text = raw.substringAfter('\n', "")
+            savedAt = head.getOrNull(2)?.toLongOrNull() ?: 0L
+            val chatKey = w.url.orEmpty().substringBefore('?')
+            if (!draftBoundOk(head.getOrNull(1).orEmpty(), accountId,
+                    head.getOrNull(3).orEmpty(), chatKey)) {
+                status.text = "$accountLabel | Draf tersimpan untuk " +
+                    "percakapan lain, ketikan baru tidak ditimpa"
+                status.contentDescription = status.text
+                return
+            }
+        }
+        if (text.isBlank()) return
+        val quoted = org.json.JSONObject.quote(text)
+        val jam = if (savedAt > 0) java.text.SimpleDateFormat(
+            "HH:mm", java.util.Locale.US).format(java.util.Date(savedAt))
+            else "sebelumnya"
+        runCatching { w.evaluateJavascript(
+            "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "if(!c)return'none';var cur=c.value||c.innerText||'';" +
+            "if(cur.trim())return'isi';" +
+            "if('value' in c){c.value=$quoted}else{c.innerText=$quoted}" +
+            "c.dispatchEvent(new Event('input',{bubbles:true}));return'kosong'})()") { v ->
+            if (v.contains("isi")) {
+                // Composer berisi: chip konteks+aksi, ketikan baru
+                // tidak ditimpa diam-diam, isi draf tidak dibacakan.
+                pendingDraft = text
+                pendingDraftChat = w.url.orEmpty().substringBefore('?')
+                pendingDraftAt = savedAt
+                draftChipText?.text = draftChipLabel(accountLabel, jam)
+                draftChipText?.contentDescription = draftChipText?.text
+                draftUndoButton?.visibility = android.view.View.GONE
+                draftChipBar?.visibility = android.view.View.VISIBLE
+                status.text = "$accountLabel | Draf tersedia, ketikanmu utuh"
+                status.contentDescription =
+                    "Draf tersedia di akun $accountLabel"
+            } else if (v.contains("kosong")) {
+                status.text = "$accountLabel | Draf dipulihkan $jam"
+                status.contentDescription =
+                    "Draf sebelumnya pulih di akun $accountLabel"
+            }
+        } }
+    }
+
+    /** Chip draft loop4: sisip di kursor / ganti / buang, semua
+     *  bisa diurungkan 10 detik hanya di akun+chat yang sama.
+     *  Isi draf tidak pernah diumumkan. */
+    private fun applyDraftChip(mode: String) {
+        val w = web ?: return
+        val chatKey = w.url.orEmpty().substringBefore('?')
+        if (pendingDraft.isBlank() ||
+            !draftBoundOk(accountId, accountId, pendingDraftChat, chatKey)) {
+            draftChipBar?.visibility = android.view.View.GONE; return }
+        if (mode == "buang") {
+            draftUndoKind = "buang"; draftUndoText = pendingDraft
+            draftUndoChat = pendingDraftChat
+            draftUndoAt = System.currentTimeMillis()
+            File(filesDir, "draft_$accountId").delete()
+            pendingDraft = ""
+            draftChipText?.text = "Draf dibuang"
+            draftUndoButton?.visibility = android.view.View.VISIBLE
+            status.contentDescription = "Draf dibuang"
+            status.announceForAccessibility("Draf dibuang")
+            handler.postDelayed({
+                if (draftUndoKind == "buang")
+                    draftChipBar?.visibility = android.view.View.GONE
+            }, 10_000)
+            return
+        }
+        val draftText = pendingDraft
+        pendingDraft = "" // ketuk kedua tidak menyisipkan ganda
+        val quoted = org.json.JSONObject.quote(draftText)
+        val js = if (mode == "ganti")
+            "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "if(!c)return'';var cur=c.value||c.innerText||'';" +
+            "if('value' in c){c.value=$quoted}else{c.innerText=$quoted}" +
+            "c.dispatchEvent(new Event('input',{bubbles:true}));c.focus();" +
+            "try{var e=(c.value||c.innerText||'').length;c.setSelectionRange(e,e)}catch(x){}return cur})()"
+        else
+            "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+            "if(!c)return'';var cur=c.value||c.innerText||'';" +
+            "var at=(typeof c.selectionStart=='number')?c.selectionStart:cur.length;" +
+            "var d=$quoted;var next=cur.slice(0,at)+d+cur.slice(at);" +
+            "if('value' in c){c.value=next}else{c.innerText=next}" +
+            "c.dispatchEvent(new Event('input',{bubbles:true}));c.focus();" +
+            "try{c.setSelectionRange(at+d.length,at+d.length)}catch(x){}return cur})()"
+        runCatching { w.evaluateJavascript(js) { v ->
+            val prev = runCatching {
+                org.json.JSONTokener(v).nextValue() as? String }
+                .getOrNull().orEmpty()
+            draftUndoKind = mode; draftUndoText = prev
+            draftUndoChat = chatKey
+            draftUndoAt = System.currentTimeMillis()
+            File(filesDir, "draft_$accountId").delete()
+            val msg = if (mode == "ganti") "Isi diganti draf"
+                else "Draf disisipkan"
+            draftChipText?.text = msg
+            // Sisip ikut urungkan sama seperti ganti (10dtk).
+            draftUndoButton?.visibility = android.view.View.VISIBLE
+            draftChipBar?.visibility = android.view.View.VISIBLE
+            status.contentDescription = msg
+            status.announceForAccessibility(msg)
+            handler.postDelayed({
+                if (draftUndoKind == mode)
+                    draftChipBar?.visibility = android.view.View.GONE
+            }, 10_000)
+        } }
+    }
+    private fun undoDraftChip() {
+        val w = web ?: return
+        val chatKey = w.url.orEmpty().substringBefore('?')
+        val age = System.currentTimeMillis() - draftUndoAt
+        if (!draftUndoOk(accountId, accountId, draftUndoChat,
+                chatKey, age)) {
+            draftChipBar?.visibility = android.view.View.GONE
+            status.text = "$accountLabel | Urungkan kedaluwarsa"
+            return }
+        if (draftUndoKind == "buang") {
+            pendingDraft = draftUndoText
+            pendingDraftChat = draftUndoChat
+            val bound = "v3\t$accountId\t${System.currentTimeMillis()}" +
+                "\t$draftUndoChat\n$draftUndoText"
+            Thread { runCatching {
+                File(filesDir, "draft_$accountId").writeText(bound) } }
+                .start()
+            draftChipText?.text = draftChipLabel(accountLabel, "sebelumnya")
+            draftUndoButton?.visibility = android.view.View.GONE
+            status.announceForAccessibility("Draf dikembalikan")
+        } else if (draftUndoKind == "ganti" || draftUndoKind == "sisip") {
+            val quoted = org.json.JSONObject.quote(draftUndoText)
+            runCatching { w.evaluateJavascript(
+                "(function(){var c=document.querySelector('textarea,[contenteditable=true]');" +
+                "if(!c)return;if('value' in c){c.value=$quoted}" +
+                "else{c.innerText=$quoted}" +
+                "c.dispatchEvent(new Event('input',{bubbles:true}));c.focus()})()",
+                null) }
+            draftChipBar?.visibility = android.view.View.GONE
+            status.announceForAccessibility("Isi sebelumnya dikembalikan")
+        }
+        draftUndoKind = ""
     }
 
     /** Overlay loading di atas WebView: fase tampil sampai first paint /
@@ -1561,6 +2613,13 @@ open class SlotActivity : Activity() {
     }
 
     private fun connect(a: Account) {
+        identityValid = true
+        // Generasi baru tiap verifikasi: respons lama dibuang,
+        // semua jalur menunggu pintu yang sama (single-flight).
+        exitGateGeneration++
+        exitGateAccountId = a.id
+        exitGateState = exitGateNext("terkunci", "mulai")
+        lastExit = null
         showSkeleton(true)
         retry?.let { root.removeView(it) }
         retry = null
@@ -1568,7 +2627,8 @@ open class SlotActivity : Activity() {
         retryStop = null
         retryDefer?.let { root.removeView(it) }
         retryDefer = null
-        status.text = "${a.label} | Mengecek proxy…"
+        status.text = skeletonGateWaitLabel(a.label)
+        status.contentDescription = status.text
         showLoading("Mengecek proxy akun ini…")
         val f = Forwarder(a,
             {
@@ -1611,7 +2671,11 @@ open class SlotActivity : Activity() {
     }
 
     private fun blockExit(reason: String) {
-        showSkeleton(false)
+        exitGateState = exitGateNext(exitGateState, "gagal")
+        exitGateGeneration++
+        // Ketikan/state disimpan sebelum WebView dihancurkan.
+        web?.let { captureDraft(it); saveWebState(it) }
+        showDisconnect("exit")
         root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         forwarder?.block()
         handler.removeCallbacks(watch)
@@ -1628,8 +2692,13 @@ open class SlotActivity : Activity() {
         web = null
         AppLog.add(this, "ERROR", "proxy", accountId, "exit diblokir: $reason")
         Events.add(this, accountId, "exit", "diblokir")
-        status.text = "Diblokir: $reason"
+        status.text = "$accountLabel | Diblokir: $reason"
+        // Hitam jangan diam: skeleton nama akun + sebab + coba
+        // lagi/kembali (showRetry), bukan layar kosong.
+        showSkeleton(true)
         if (account.type != "none") showRetry()
+        // TalkBack: gagal final fokus judul, anti-flap gabungan.
+        announceRetryOnce("gagal")
     }
 
     private fun showRetry() {
@@ -1691,24 +2760,85 @@ open class SlotActivity : Activity() {
     }
 
     private fun check(a: Account, f: Forwarder, attempt: Int = 0) {
+        // Loop6 single-flight: verifikasi paralel tidak menumpuk;
+        // retry manual/backoff tetap lewat pintu yang sama.
+        if (!exitGateRetryShouldStart(exitCheckInFlight.get(),
+                attempt)) return
+        if (!exitCheckInFlight.compareAndSet(false, true)) {
+            // Loop16 satu verifikasi per slot jalan, yang lain
+            // label menunggu giliran (bukan exit bermasalah).
+            status.text = exitVerifyWaitLabel(a.label)
+            status.contentDescription = status.text
+            return }
+        status.text = exitVerifyRunningLabel(a.label)
+        status.contentDescription = status.text
+        val gateGen = exitGateGeneration
+        val gateKey = exitGateSingleFlightKey(a.id, gateGen)
         val port = f.port
+        // Loop17 probe hanya lewat proxy (DNS jarak jauh);
+        // port tidak valid = blokir, jangan resolve lokal.
+        if (exitProbeDnsMode(port > 0) !=
+                "dns-jarak-jauh-lewat-proxy") {
+            // Loop19 CAS terminal: pemenang saja melepas.
+            exitCheckInFlight.compareAndSet(true, false)
+            status.text = exitVerifyWaitLabel(a.label)
+            status.contentDescription = status.text
+            return }
         thread {
             val result = runCatching {
                 val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
                 val c = URL(IP_CHECK).openConnection(proxy)
-                c.connectTimeout = 45000
-                c.readTimeout = 45000
+                c.connectTimeout = exitGateTimeoutMs()
+                c.readTimeout = exitGateTimeoutMs()
                 val o = JSONObject(c.getInputStream().bufferedReader().readText())
                 o.getString("country") + " / " + o.optString("city")
             }
             runOnUiThread {
-                if (isDestroyed || f !== forwarder || f.blocked) return@runOnUiThread
+                // Loop19 permit CAS terminal eksplisit:
+                // transisi pertama menang (sukses/gagal/
+                // timeout/batal/basi), yang kalah tidak
+                // melepas lagi/tidak mengubah state.
+                val permitStage = when {
+                    isDestroyed -> "destroy"
+                    gateGen != exitGateGeneration ||
+                        a.id != accountId -> "generasi-basi"
+                    result.exceptionOrNull()?.javaClass
+                        ?.simpleName ==
+                        "SocketTimeoutException" -> "timeout"
+                    result.isSuccess -> "sukses"
+                    else -> "gagal" }
+                if (exitVerifyPermitCasWon("jalan", permitStage))
+                    exitCheckInFlight.compareAndSet(true, false)
+                if (isDestroyed || f !== forwarder || f.blocked ||
+                    gateGen != exitGateGeneration ||
+                    a.id != accountId ||
+                    !exitGateResultForKey(gateKey,
+                        exitGateSingleFlightKey(accountId,
+                            exitGateGeneration)))
+                    return@runOnUiThread
+                // Loop6: sukses terlambat sesudah timeout generasi
+                // ini dibuang, gerbang tidak terbuka belakangan.
+                if (result.isSuccess && !exitGateLateResultOpensGate(
+                        gateGen == exitGateGeneration,
+                        exitGateTimedOutGen == gateGen)) {
+                    AppLog.add(this, "WARN", "proxy", a.id,
+                        "sukses exit terlambat sesudah timeout " +
+                        "dibuang, gerbang tetap terkunci")
+                    return@runOnUiThread
+                }
+                if (result.exceptionOrNull()?.javaClass?.simpleName ==
+                        "SocketTimeoutException")
+                    exitGateTimedOutGen = gateGen
                 result.exceptionOrNull()?.let { e ->
                     val cls = e.javaClass.simpleName
                     if (proxyRetryable(cls) && attempt < 2) {
                         AppLog.add(this, "WARN", "proxy", a.id,
                             "cek exit: ${proxyErrorLabel(cls)}, coba lagi ${attempt + 1}/2")
                         exitRetryAttempts = attempt + 1
+                        status.text = exitGateStatusLabel(a.label,
+                            exitGateState, timedOut = false,
+                            flapping = true)
+                        status.contentDescription = status.text
                         startRetryCountdown(retryBackoffMs(attempt)) {
                             if (f === forwarder && !f.blocked)
                                 check(a, f, attempt + 1)
@@ -1719,16 +2849,38 @@ open class SlotActivity : Activity() {
                 }
                 val exit = result.getOrNull()?.let { if (f.onBackup) "$it (cadangan)" else it }
                 lastExit = exit
+                if (exit != null) exitVerifiedAtMs =
+                    System.currentTimeMillis()
+                exitGateState = exitGateNext(exitGateState,
+                    if (exit != null) "lolos" else "gagal")
+                if (exit != null && exitRetryAttempts > 0)
+                    announceRetryOnce("berhasil")
                 if (exit == null && unlockMode) { unlockStart(); return@runOnUiThread }
                 if (exit == null && a.strict) { blockExit("cek exit gagal"); return@runOnUiThread }
                 Events.add(this, a.id, "exit", exit ?: "proxy gagal")
-                if (exit == null) { showSkeleton(false); status.text = "Proxy mati: halaman tidak dimuat"; if (web == null) showRetry() }
-                else { status.text = "${a.label} | exit: $exit"; if (web == null) load(a); unlockStart() }
+                if (exit == null) { showDisconnect(disconnectKind(networkUp(), true, false)); showSkeleton(true); if (web == null) showRetry()
+                    // Timeout != exit mati: label kedaluwarsa jujur.
+                    if (exitGateTimedOutGen == gateGen) {
+                        status.text = exitGateStatusLabel(a.label,
+                            exitGateState, timedOut = true,
+                            flapping = false)
+                        status.contentDescription = status.text } }
+                else { hideDisconnect(); status.text = "${a.label} | exit: $exit · " + exitGateVerifiedAgeLabel(System.currentTimeMillis() - exitVerifiedAtMs); if (web == null) load(a); dispatchPendingRetry(); unlockStart() }
             }
         }
     }
 
     private fun load(a: Account) {
+        // Pintu load: proxy/strict belum TERBUKA = skeleton
+        // sebab+retry, tidak ada loadUrl/preconnect bocor.
+        if (a.type != "none" && gateHeld("load")) {
+            showSkeleton(true); showRetry(); return }
+        // Loop11 load baru tertutup sampai SW/cache lama
+        // terverifikasi bersih (gagal/timeout tetap kunci).
+        if (swCleanupPending) {
+            status.text = sessionPreparingLabel(accountLabel)
+            status.contentDescription = status.text
+            showSkeleton(true); showRetry(); return }
         showSkeleton(false)
         val w = WebView(this)
         w.setBackgroundColor(materialYouColor(this, "background"))
@@ -1794,6 +2946,21 @@ open class SlotActivity : Activity() {
                 } catch(e) {} })();
             """.trimIndent(), setOf("*"))
         }
+        // Loop9 service worker: fetch SW ditahan 503 saat
+        // gerbang akun proxy tertutup (registrasi lama tidak
+        // fetch/resume sebelum TERBUKA); akun direct bebas.
+        if (a.type != "none") runCatching {
+            ServiceWorkerController.getInstance()
+                .setServiceWorkerClient(object : ServiceWorkerClient() {
+                    override fun shouldInterceptRequest(
+                        request: WebResourceRequest): WebResourceResponse? =
+                        if (gateAllows("service-worker")) null
+                        else WebResourceResponse("text/plain",
+                            "utf-8", 503, "exit belum terverifikasi",
+                            emptyMap(),
+                            java.io.ByteArrayInputStream(ByteArray(0)))
+                })
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.settings.setGeolocationEnabled(false)
@@ -1840,11 +3007,14 @@ open class SlotActivity : Activity() {
                     ?: Intent(Intent.ACTION_GET_CONTENT).apply {
                         type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE) }
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                expectingExternal = true
+                expectExternal("file-picker")
                 return runCatching {
                     startActivityForResult(Intent.createChooser(intent,
                         "Pilih file untuk akun $accountLabel"), 4102); true
                 }.getOrElse {
+                    externalReturned("file-picker-gagal-buka")
+                    AppLog.add(applicationContext, "ERROR", "upload", accountId,
+                        "file picker gagal dibuka akun $accountLabel (sebab putus: picker-gagal-buka)")
                     filePathCallback = null; fileCallbackAccountId = ""
                     callback.onReceiveValue(null); false }
             }
@@ -1871,7 +3041,7 @@ open class SlotActivity : Activity() {
                         "(${u.scheme}). Di luar, exit akun $accountLabel tidak " +
                         "berlaku dan jaringan asli HP yang dipakai.")
                     .setPositiveButton("Buka di luar") { _, _ ->
-                        expectingExternal = true
+                        expectExternal("deep-link-luar")
                         runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }
                             .onFailure { Toast.makeText(this@SlotActivity,
                                 "Tidak ada app untuk tautan ini",
@@ -1882,25 +3052,81 @@ open class SlotActivity : Activity() {
                 return true
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) {
-                    AppLog.add(applicationContext, "ERROR", "halaman", accountId, "gagal dimuat, error ${error.errorCode}")
-                    showLoading("Halaman gagal dimuat. Ketuk ↻ untuk coba lagi.")
-                }
+                // Subresource gagal (gambar/script) bukan sesi putus:
+                // jangan sentuh halaman/chat yang sedang jalan.
+                if (!request.isForMainFrame) return
+                val cause = webErrorCause(error.errorCode)
+                AppLog.add(applicationContext, "ERROR", "halaman", accountId,
+                    "halaman utama gagal dimuat akun $accountLabel: $cause " +
+                    "(kode ${error.errorCode}), sesi/cookie tidak disentuh, " +
+                    "tidak dimuat ulang otomatis")
+                captureDraft(view); saveWebState(view)
+                val kind = disconnectKind(networkUp(), account.type != "none",
+                    lastExit != null, 0, lastStatus.ifEmpty { null })
+                loadingCause = when (kind) {
+                    "offline" -> "jaringan-mati"; "exit" -> "exit-gagal"
+                    "sesi" -> "sesi-kedaluwarsa"; else -> "belum-pasti" }
+                showDisconnect(kind)
+                showLoading("$accountLabel | Halaman gagal dimuat ($cause). " +
+                    "Coba lagi atau kembali; ketikan utuh.")
+                loadingActions?.visibility = android.view.View.VISIBLE
+                loadingRetry?.visibility = android.view.View.VISIBLE
+                loadingCancel?.visibility = android.view.View.VISIBLE
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame) AppLog.add(applicationContext, "WARN", "sesi", accountId, "HTTP ${response.statusCode}")
+                if (request.isForMainFrame) {
+                    AppLog.add(applicationContext, "WARN", "sesi", accountId, "HTTP ${response.statusCode}")
+                    val kind = disconnectKind(networkUp(), account.type != "none",
+                        lastExit != null, response.statusCode,
+                        lastStatus.ifEmpty { null })
+                    if (kind == "sesi" || kind == "server" || kind == "ditolak") {
+                        captureDraft(view); showDisconnect(kind)
+                        showLoading(disconnectBanner(accountLabel, kind, lastStatusLine()))
+                        loadingActions?.visibility = android.view.View.VISIBLE
+                        loadingRetry?.visibility = android.view.View.VISIBLE
+                        loadingCancel?.visibility = android.view.View.VISIBLE
+                        loadingLogin?.visibility =
+                            if (kind == "sesi") android.view.View.VISIBLE
+                            else android.view.View.GONE
+                    }
+                }
             }
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                rendererCrashes++
+                exitGateState = exitGateNext(exitGateState, "renderer-crash")
+                exitGateGeneration++
+                AppLog.add(applicationContext, "WARN", "slot", accountId,
+                    "HW accel ${hwAccelMode(rendererCrashes)} (crash renderer $rendererCrashes), tidak dimatikan global")
+                captureDraft(view)
                 AppLog.add(applicationContext, "ERROR", "slot", accountId,
-                    "renderer WebView mati (crash=${detail.didCrash()}), buat ulang")
+                    "renderer WebView mati akun $accountLabel " +
+                    "(sebab putus: ${if (detail.didCrash()) "renderer-crash" else "renderer-dibunuh-sistem"}), " +
+                    "buat ulang dari state tersimpan, sesi/cookie tidak disentuh" +
+                    if (filePathCallback != null || uploadPreparing)
+                        ", picker/upload yang jalan dibatalkan jujur" else "")
+                // Callback picker milik renderer lama tidak akan
+                // pernah dijawab halaman baru: tutup jujur sekali.
+                filePathCallback?.let { runCatching { it.onReceiveValue(null) } }
+                filePathCallback = null; fileCallbackAccountId = ""
+                uploadPreparing = false
                 // Buat ulang WebView akun ini saja; slot lain tidak disentuh.
+                if (!rendererRecreateAllowed(rendererCrashes)) {
+                    handler.post {
+                        status.text = "$accountLabel | Renderer mati berulang, berhenti buat ulang otomatis. Kembali ke daftar lalu buka lagi."
+                        showDisconnect("belum-pasti")
+                    }
+                    return true
+                }
                 handler.post {
                     runCatching { saveWebState(view) }
                     webWrap?.let { root.removeView(it) }
                     webWrap = null; loadingOverlay = null; loadingText = null; loadingActions = null
                     runCatching { view.destroy() }; web = null
                     status.text = "$accountLabel | Renderer mati, memuat ulang…"
-                    load(account)
+                    // Gerbang terkunci lagi: verifikasi ulang dulu,
+                    // bukan load langsung lewat jalur belum terbukti.
+                    if (account.type != "none") connect(account)
+                    else load(account)
                 }
                 return true
             }
@@ -1922,7 +3148,14 @@ open class SlotActivity : Activity() {
                     return
                 }
                 // First paint selesai: overlay turun, halaman interaktif.
-                hideLoading()
+                hideLoading(); hideDisconnect()
+                // Loop9 judul cache dari event navigasi saja
+                // (tanpa polling JS), label bawa umur.
+                cachedPageTitle = view.title.orEmpty()
+                cachedPageTitleAt = System.currentTimeMillis()
+                view.contentDescription = titleCacheLabel(
+                    accountLabel, cachedPageTitle, 0)
+                restoreDraft(view)
                 loadingRetryAttempts = 0
                 exitRetryAttempts = 0
                 cancelRetryCountdown()
@@ -1933,6 +3166,8 @@ open class SlotActivity : Activity() {
                         "buka slot cold selesai ${pageReadyAt - openStartedAt}ms")
                 }
                 saveWebState(view)
+                restoreSemanticAnchor(view, url)
+                dispatchPendingRetry()
                 lastHost = Uri.parse(url).host?.lowercase() ?: ""
                 // Host only: paths and queries can carry tokens.
                 AppLog.add(applicationContext, "DEBUG", "halaman", accountId, "selesai dimuat: ${Uri.parse(url).host}")
@@ -1950,7 +3185,13 @@ open class SlotActivity : Activity() {
         trackProgress(w)
         // Preconnect muse.ai LEWAT forwarder proxy akun ini (CONNECT
         // tunnel, tanpa bypass): DNS+TLS upstream hangat sebelum load.
-        if (a.type != "none") forwarder?.let { f -> thread {
+        val preconnectGen = exitGateGeneration
+        if (a.type != "none" && gateAllows("preconnect", preconnectGen))
+            forwarder?.let { f -> thread {
+            // Loop9: gerbang tutup sebelum socket = batal,
+            // preconnect/DNS tidak jalan sebelum TERBUKA.
+            if (!gateAllows("preconnect", preconnectGen))
+                return@thread
             runCatching {
                 java.net.Socket("127.0.0.1", f.port).use { sock ->
                     sock.soTimeout = 8000
@@ -2011,6 +3252,7 @@ open class SlotActivity : Activity() {
      *  (slot proses ini tidak boleh memanggil Slots.open, map-nya
      *  kosong dan bisa membunuh slot lain). */
     private fun cancelMove() {
+        cancelPendingRetryQueue()
         clearClipboardOnSwitch()
         cancelRetryCountdown()
         setTaskTitle(accountLabel)
@@ -2074,6 +3316,7 @@ open class SlotActivity : Activity() {
     /** Simpan state/scroll/URL per akun (file di data app, tanpa isi
      *  halaman/cookie): renderer mati tidak mulai dari nol. */
     private fun saveWebState(w: WebView) {
+        captureDraft(w)
         runCatching {
             val bundle = Bundle()
             w.saveState(bundle)
@@ -2083,9 +3326,73 @@ open class SlotActivity : Activity() {
                 out.write(marshall()); recycle()
             }
             File(filesDir, "webstate_$accountId").writeBytes(out.toByteArray())
+            // Loop9 webpos terikat akun+chat (url tanpa query).
             File(filesDir, "webpos_$accountId").writeText(
-                listOf(w.url ?: "", w.scrollX, w.scrollY).joinToString("\n"))
+                listOf(w.url ?: "", w.scrollX, w.scrollY,
+                    accountId,
+                    (w.url ?: "").substringBefore('?'))
+                    .joinToString("\n"))
         }
+        // Loop10 snapshot jangkar semantik sekali saat simpan
+        // (pause/destroy), tanpa polling: peran+hash nama saja,
+        // isi pesan tidak disimpan.
+        val anchorAccount = accountId
+        val anchorChat = (w.url ?: "").substringBefore('?')
+        val anchorGen = exitGateGeneration
+        runCatching { w.evaluateJavascript(
+            "(function(){var e=document.activeElement;if(!e||e===document.body)return '';" +
+            "var r=e.getAttribute('role')||e.tagName.toLowerCase();" +
+            "var n=e.getAttribute('aria-label')||'';var h=5381;" +
+            "for(var i=0;i<n.length;i++)h=((h*33)^n.charCodeAt(i))>>>0;" +
+            "return r+'|'+h;})()") { raw ->
+            val parts = (raw ?: "").trim('"').split("|")
+            if (parts.size == 2 && parts[0].isNotBlank() &&
+                    parts[1].isNotBlank() &&
+                    anchorAccount == accountId)
+                runCatching { File(filesDir,
+                    "webanchor_$accountId").writeText(listOf(
+                    anchorAccount, anchorChat, anchorGen.toString(),
+                    parts[0].take(40), parts[1].take(20))
+                    .joinToString("\n")) }
+        } }
+    }
+    /** Loop10 pulihkan jangkar semantik akun+chat+generasi sama
+     *  + halaman stabil; gagal/ragu fallback judul status.
+     *  Fokus mendarat dulu, baru umumkan tersambung sekali. */
+    private fun restoreSemanticAnchor(w: WebView, url: String) {
+        val f = File(filesDir, "webanchor_$accountId")
+        val lines = runCatching { if (f.exists()) f.readLines()
+            else emptyList() }.getOrDefault(emptyList())
+        val chat = url.substringBefore('?')
+        val decision = semanticAnchorRestore(accountId, chat,
+            exitGateGeneration, lines.getOrNull(0).orEmpty(),
+            lines.getOrNull(1).orEmpty(),
+            lines.getOrNull(2)?.toIntOrNull() ?: -1,
+            lines.getOrNull(3).orEmpty(),
+            lines.getOrNull(4).orEmpty(), pageStable = true)
+        if (decision != "jangkar") {
+            anchorRestored = false
+            if (pendingConnectedAnnounce) {
+                status.isFocusable = true; status.requestFocus()
+                announceConnectedAfterFocus(timedOut = false) }
+            return
+        }
+        val role = lines[3].replace("'", "")
+        val hash = lines[4].replace("'", "")
+        runCatching { w.evaluateJavascript(
+            "(function(){var els=document.querySelectorAll('[role]');" +
+            "for(var i=0;i<els.length;i++){var e=els[i];" +
+            "if(e.getAttribute('role')!=='$role')continue;" +
+            "var n=e.getAttribute('aria-label')||'';var h=5381;" +
+            "for(var j=0;j<n.length;j++)h=((h*33)^n.charCodeAt(j))>>>0;" +
+            "if(String(h)==='$hash'){e.focus();return 1;}}return 0;})()")
+        { raw ->
+            anchorRestored = (raw ?: "").trim() == "1"
+            if (pendingConnectedAnnounce) {
+                if (!anchorRestored) {
+                    status.isFocusable = true; status.requestFocus() }
+                announceConnectedAfterFocus(timedOut = false) }
+        } }
     }
     private fun restoreWebState(w: WebView): Boolean {
         val stateFile = File(filesDir, "webstate_$accountId")
@@ -2104,7 +3411,14 @@ open class SlotActivity : Activity() {
                 w.loadUrl(url)
                 val sx = pos.getOrNull(1)?.toIntOrNull() ?: 0
                 val sy = pos.getOrNull(2)?.toIntOrNull() ?: 0
-                handler.postDelayed({ w.scrollTo(sx, sy) }, 1500)
+                // Loop9 scroll pulih hanya akun+chat sama;
+                // ragu/format lama = judul, tanpa lompat acak.
+                val chatKey = url.substringBefore('?')
+                if (webViewPositionRestore(accountId, chatKey,
+                        pos.getOrNull(3).orEmpty(),
+                        pos.getOrNull(4).orEmpty(), true) ==
+                        "pulihkan")
+                    handler.postDelayed({ w.scrollTo(sx, sy) }, 1500)
             } else if (backForward == null) return@runCatching false
             true
         }.getOrElse {
@@ -2153,13 +3467,33 @@ open class SlotActivity : Activity() {
         }
     }
     override fun onStop() {
-        // Picker/izin/pengaturan eksternal bukan background: call
-        // tidak dibunuh karenanya. Selain itu kamera/mik berhenti.
-        if (!expectingExternal) { stopMediaForBackground(); cleanupLater() }
+        // Picker/izin/pengaturan eksternal bukan background: call,
+        // chat, dan upload tidak dibunuh karenanya.
+        if (expectingExternal) {
+            AppLog.add(this, "INFO", "slot", accountId,
+                "onStop karena $externalReason akun $accountLabel, " +
+                "media/chat/upload dibiarkan jalan")
+        } else {
+            // Background beneran: yang berhenti cuma mic/kamera
+            // call. WebView/chat/upload TIDAK dihancurkan/dimuat
+            // ulang di sini; sesi tetap, balik tinggal lanjut.
+            stopMediaForBackground(); cleanupLater()
+        }
         super.onStop()
     }
     override fun onResume() {
         super.onResume(); resumed = true; refreshMediaPermissions()
+        // Balik foreground/picker: halaman yang sama dilanjut,
+        // TIDAK reload/connect ulang (cache-hit). Sebab putus
+        // kalau ada tercatat di log upload/halaman/slot.
+        // Pengaturan/deep link tidak punya hasil callback: resume
+        // ini tanda baliknya, tanda keluar dilepas di sini biar
+        // background beneran sesudahnya tetap menghentikan call.
+        if (externalReason == "pengaturan-izin" ||
+            externalReason == "deep-link-luar") externalReturned(externalReason)
+        AppLog.add(this, "DEBUG", "slot", accountId,
+            "resume akun $accountLabel tanpa muat ulang" +
+            if (expectingExternal) " (masih menunggu $externalReason)" else "")
         updateMediaIndicator() // rute suara bisa berubah di luar
         // Countdown latar: sisa monotonik dihitung ulang; lewat
         // waktu = jalan sekarang, belum = tick visual lanjut.
@@ -2203,6 +3537,21 @@ open class SlotActivity : Activity() {
     }
     override fun onPause() {
         resumed = false
+        if (expectingExternal) {
+            // Keluar sebentar ke picker/dialog izin/pengaturan:
+            // jangan bekukan WebView, jangan tahan dial forwarder,
+            // jangan pause media — itu yang memutus chat/upload/
+            // call padahal user cuma pilih file. State tetap
+            // disimpan buat jaga-jaga proses mati.
+            // Polling/probe tetap ditahan (health probe yang gagal
+            // di tengah picker tidak boleh blockExit menghancurkan
+            // WebView); yang dibiarkan hidup cuma halaman/koneksi.
+            handler.removeCallbacks(unlockPoll); handler.removeCallbacks(avatarRetry)
+            handler.removeCallbacks(usageNav); handler.removeCallbacks(health)
+            handler.removeCallbacks(watch); handler.removeCallbacks(approve)
+            web?.let { saveWebState(it) }
+            CookieManager.getInstance().flush(); super.onPause(); return
+        }
         forwarder?.backgroundPaused = true // dial baru ditahan, socket tetap
         web?.let { saveWebState(it) }
         // Poll halaman berhenti, tapi deadline-check TIDAK dimatikan dan state

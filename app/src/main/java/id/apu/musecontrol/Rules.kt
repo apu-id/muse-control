@@ -1069,3 +1069,980 @@ fun retryCountdownAnnounce(phase: String): String? = when (phase) {
 }
 fun retryNowLabel(): String = "Coba sekarang"
 fun retryDeferLabel(): String = "Tunda retry"
+
+/** 0.7.0.0.9 sebab putus halaman utama, bahasa manusia buat
+ *  log + overlay. Kode WebViewClient.ERROR_*; subresource
+ *  gagal tidak masuk sini (bukan sesi putus). */
+fun webErrorCause(errorCode: Int): String = when (errorCode) {
+    -2 -> "host tidak ketemu (DNS/exit)"
+    -6 -> "koneksi ditolak/gagal sambung (exit/jaringan)"
+    -7 -> "koneksi putus di tengah (IO)"
+    -8 -> "timeout jaringan/exit"
+    -11 -> "TLS gagal (exit/jaringan)"
+    -15 -> "terlalu banyak permintaan (429)"
+    -9 -> "redirect berputar"
+    -12 -> "URL rusak"
+    else -> "error jaringan kode $errorCode"
+}
+/** Privasi Recents tanpa blokir screenshot/record user. */
+fun recentsPrivacyMode(sdkInt: Int): String =
+    if (sdkInt >= 33) "thumbnail-recents-mati"
+    else "thumbnail-recents-tanpa-jaminan-api<33"
+
+/** Loop1 swarm: putus dibedakan, bukan satu vonis "offline".
+ *  Urutan: jaringan perangkat mati > sesi > server > exit. */
+fun disconnectKind(networkUp: Boolean, proxyAccount: Boolean,
+                   exitKnown: Boolean, httpStatus: Int = 0,
+                   sessionStatus: String? = null): String = when {
+    !networkUp -> "offline"
+    sessionStatus == "Mati" || httpStatus == 401 -> "sesi"
+    // 403 != sesi: bisa region/captcha/WAF. Jangan vonis sesi/
+    // sarankan logout dari tebakan (loop2 QC-exit).
+    httpStatus == 403 -> "ditolak"
+    httpStatus == 429 || httpStatus >= 500 -> "server"
+    proxyAccount && !exitKnown -> "exit"
+    else -> "belum-pasti"
+}
+/** Banner per akun: sebab + data lama berlabel + ketikan utuh.
+ *  Exit = fail-closed disebut eksplisit, tidak fallback IP asli. */
+fun disconnectBanner(accountLabel: String, kind: String,
+                     staleLine: String): String {
+    val sebab = when (kind) {
+        "offline" -> "Jaringan HP putus (offline), bukan exit/sesi."
+        "exit" -> "Exit proxy akun ini putus; halaman ditahan " +
+            "fail-closed, tidak lewat IP asli."
+        "sesi" -> "Sesi akun ini kedaluwarsa/ditolak server, " +
+            "perlu login ulang."
+        "server" -> "Server muse.ai bermasalah/limit (429/5xx), " +
+            "bukan jaringan/exitmu. Coba lagi nanti."
+        "ditolak" -> "Server menolak permintaan (403), sebab belum " +
+            "pasti (region/captcha/WAF), bukan vonis sesi mati. " +
+            "Jangan logout dulu; coba lagi atau kembali."
+        else -> "Koneksi putus, penyebab belum pasti (bukan vonis sesi mati)."
+    }
+    val lama = if (staleLine.isBlank()) "Data lama: belum ada status tersimpan."
+        else "Data lama (belum segar): $staleLine."
+    return "⚠ Putus — $accountLabel | $sebab $lama Ketikanmu disimpan utuh di akun ini."
+}
+/** HW accel jangan dimatikan global gara-gara hitam satu slot:
+ *  tetap nyala; renderer crash berulang pun cuma slot itu yang
+ *  dibuat ulang, bukan software-render semua akun. */
+fun hwAccelMode(rendererCrashes: Int): String =
+    if (rendererCrashes >= 3) "tetap-nyala-slot-dibuat-ulang"
+    else "tetap-nyala"
+
+/** Loop2: banner anti-flap — umumkan/tulis ulang hanya kalau
+ *  pesan berubah; putus-nyambung sebab sama diam. */
+fun disconnectBannerChanged(prev: String?, next: String): Boolean =
+    prev != next
+/** Draft cap: ketikan panjang dipotong ekornya tetap utuh
+ *  bagian akhir; lampiran tidak ikut. */
+fun draftCapped(text: String, cap: Int = 20000): String =
+    if (text.length <= cap) text else text.takeLast(cap)
+/** Renderer crash loop: sesudah 3x berhenti buat-ulang otomatis,
+ *  tampilkan jalan keluar manual (bukan hitam berkedip). */
+fun rendererRecreateAllowed(crashes: Int): Boolean = crashes <= 3
+
+/** Loop3 gerbang exit: mesin keadaan, bukan cek sekali.
+ *  TERKUNCI->MEMVERIFIKASI->TERBUKA; gagal/ganti akun/ganti
+ *  jaringan/renderer crash/kedaluwarsa balik TERKUNCI. Request
+ *  pertama (load/prefetch/avatar/kuota/download latar) hanya
+ *  saat TERBUKA + proxy terpasang + exit terverifikasi +
+ *  identitas akun cocok + generasi slot sama. Probe sendiri
+ *  wajib lewat proxy yang sama, bukan direct. */
+fun exitGateNext(state: String, event: String): String = when {
+    event in listOf("gagal","ganti-akun","ganti-jaringan",
+        "renderer-crash","kedaluwarsa") -> "terkunci"
+    state == "terkunci" && event == "mulai" -> "memverifikasi"
+    state == "memverifikasi" && event == "lolos" -> "terbuka"
+    else -> state
+}
+fun exitGateAllowsRequest(state: String, proxyInstalled: Boolean,
+                          exitVerified: Boolean, accountMatches: Boolean,
+                          generationMatches: Boolean): Boolean =
+    state == "terbuka" && proxyInstalled && exitVerified &&
+        accountMatches && generationMatches
+fun exitGateBanner(accountLabel: String): String =
+    "Exit belum terverifikasi — $accountLabel ditahan sampai " +
+    "jalur terverifikasi. Koneksi tidak dialihkan ke IP asli."
+/** Loop3 banner ringkasan daftar: satu banner agregat, detail
+ *  tetap di kartu; 403/sesi per kartu tidak tenggelam. */
+fun disconnectSummary(labels: List<String>,
+                      statuses: List<String?>): String? {
+    val problem = labels.zip(statuses).filter {
+        it.second == "Mati" || it.second == "Captcha" }
+    if (problem.isEmpty()) return null
+    val detail = problem.joinToString(", ") {
+        "${it.first} ${if (it.second == "Mati") "sesi berakhir" else "captcha"}" }
+    return "⚠ ${problem.size} akun bermasalah: $detail. " +
+        "Akun lain tetap bisa dipakai."
+}
+/** Loop3 draft terikat akun+chat: draft akun/chat lain tidak
+ *  dipulihkan/ditimpa diam-diam; chat kosong (format lama)
+ *  hanya lolos kalau akun sama. Isi draft tidak diumumkan. */
+fun draftBoundOk(savedAccount: String, currentAccount: String,
+                 savedChat: String, currentChat: String): Boolean =
+    savedAccount == currentAccount &&
+        (savedChat.isBlank() || savedChat == currentChat)
+/** Loop3 salin picker: cap jumlah+total ukuran sebelum IO liar;
+ *  batal bukan error, hasil terikat akun asal+generasi. */
+fun pickerCopyAllowed(count: Int, totalBytes: Long): Boolean =
+    count in 1..20 && totalBytes in 0..(50L * 1024 * 1024)
+/** Loop3 fokus TalkBack sesudah retry: hasil final saja,
+ *  countdown diam; berhasil balik posisi, gagal ke judul,
+ *  batal balik pemicu. */
+fun retryFocusAfter(outcome: String): String = when (outcome) {
+    "berhasil" -> "posisi-sebelum"
+    "gagal" -> "judul-gagal"
+    "batal" -> "pemicu"
+    else -> "tetap"
+}
+fun retryAnnounceAfter(accountLabel: String, outcome: String): String? =
+    when (outcome) {
+        "berhasil" -> "$accountLabel tersambung lagi."
+        "gagal" -> "$accountLabel masih gagal. Tombol coba lagi tersedia."
+        else -> null
+    }
+
+/** Loop4 wiring gerbang: satu pintu buat load/avatar/kuota/
+ *  download. Akun tanpa proxy non-strict memang direct atas
+ *  pilihan user; akun proxy/strict hanya jalan saat TERBUKA
+ *  generasi sama. Jalur latar (avatar/kuota) gagal diam. */
+fun exitGatePathAllowed(path: String, needsProxy: Boolean,
+                        state: String, proxyInstalled: Boolean,
+                        exitVerified: Boolean, accountMatches: Boolean,
+                        generationMatches: Boolean): Boolean =
+    path in listOf("load","avatar","kuota","download",
+        "preconnect","prefetch","service-worker","redirect",
+        "resume") &&
+        (!needsProxy || exitGateAllowsRequest(state, proxyInstalled,
+            exitVerified, accountMatches, generationMatches))
+fun exitGatePathSilent(path: String): Boolean =
+    path in listOf("avatar","kuota","preconnect","prefetch",
+        "service-worker")
+/** Loop4 banner ketuk: kartu bermasalah pertama urutan daftar
+ *  stabil (bukan paling baru putus); -1 kalau semua pulih. */
+fun firstProblemIndex(statuses: List<String?>): Int =
+    statuses.indexOfFirst { it == "Mati" || it == "Captcha" }
+/** Loop4 picker progress/cancel: label jujur, batal bukan error,
+ *  parsial disebut apa adanya, tidak diklaim terkirim. */
+fun pickerPercent(doneFiles: Int, totalFiles: Int): Int =
+    if (totalFiles <= 0) 0 else (doneFiles.coerceIn(0, totalFiles) * 100) / totalFiles
+fun pickerProgressLabel(doneFiles: Int, totalFiles: Int,
+                        accountLabel: String): String =
+    "Menyalin ${pickerPercent(doneFiles, totalFiles)}% · " +
+    "$doneFiles dari $totalFiles file untuk $accountLabel…"
+fun pickerCancelLabel(doneFiles: Int, totalFiles: Int,
+                      accountLabel: String): String =
+    "Penyalinan dibatalkan. $doneFiles dari $totalFiles file " +
+    "sempat tersalin sementara untuk $accountLabel lalu " +
+    "dibersihkan, tidak terkirim."
+/** Loop4 chip draft undo: hanya akun+chat sama, jendela 10 detik;
+ *  undo sesudah pindah akun/chat tidak menghidupkan draft lama. */
+fun draftUndoOk(savedAccount: String, currentAccount: String,
+                savedChat: String, currentChat: String,
+                ageMs: Long): Boolean =
+    draftBoundOk(savedAccount, currentAccount, savedChat, currentChat) &&
+        ageMs in 0..10_000
+fun draftChipLabel(accountLabel: String, savedAtLabel: String): String =
+    "Draf $accountLabel tersimpan $savedAtLabel untuk percakapan " +
+    "ini. Ketikan barumu tidak ditimpa."
+
+
+/** Loop5 gerbang timeout/cache: cache verifikasi hanya tampilan
+ *  umur status, TIDAK PERNAH membuka gerbang sendiri. Request
+ *  pertama sesudah slot dibuat/ganti jaringan/generasi selalu
+ *  verifikasi segar; timeout = kunci lagi + sebab, bukan diam. */
+fun exitGateCacheOpensGate(ageMs: Long, sameAccount: Boolean,
+                           sameGeneration: Boolean): Boolean = false
+fun exitGateTimeoutMs(): Int = 8_000
+fun exitGateVerifiedAgeLabel(ageMs: Long): String = when {
+    ageMs < 0 -> "Exit belum terverifikasi"
+    ageMs < 60_000 -> "Exit terverifikasi baru saja"
+    else -> "Exit terverifikasi ${ageMs / 60_000} menit lalu " +
+        "(status lama, bukan izin jalan)"
+}
+fun exitGateSkeletonLabel(accountLabel: String, state: String): String =
+    if (state == "memverifikasi")
+        "Memeriksa jalur koneksi $accountLabel… halaman ditahan " +
+            "sampai exit terverifikasi, tidak dialihkan ke IP asli."
+    else exitGateBanner(accountLabel)
+/** Loop5 picker throttle: update tampilan tiap lompat >=5% atau
+ *  selesai; pengumuman TalkBack hanya tonggak 0/50/100. */
+fun pickerProgressShouldUpdate(prevPercent: Int, newPercent: Int): Boolean =
+    newPercent >= 100 || newPercent - prevPercent >= 5
+fun pickerMilestone(prevPercent: Int, newPercent: Int): Int? = when {
+    prevPercent < 50 && newPercent >= 50 && newPercent < 100 -> 50
+    newPercent >= 100 && prevPercent < 100 -> 100
+    else -> null
+}
+/** Loop5 banner ketuk berikutnya: urutan daftar stabil, sesudah
+ *  terakhir balik pertama (diumumkan jujur di label posisi). */
+fun nextProblemIndex(statuses: List<String?>, afterIndex: Int): Int {
+    val problems = statuses.indices.filter {
+        statuses[it] == "Mati" || statuses[it] == "Captcha" }
+    if (problems.isEmpty()) return -1
+    return problems.firstOrNull { it > afterIndex } ?: problems.first()
+}
+fun problemPositionLabel(position: Int, total: Int): String =
+    if (total <= 1) "Lihat" else "Lihat berikutnya · $position dari $total"
+/** Loop5 TalkBack anti-flap gabungan: pesan sama dalam 10 detik
+ *  tidak diumumkan ulang; hasil beda tetap bicara sekali. */
+fun retryAnnounceShouldSend(prev: String?, next: String,
+                            ageMs: Long): Boolean =
+    prev != next || ageMs !in 0..10_000
+
+/** Loop6 timeout vs flap: sukses terlambat sesudah timeout/
+ *  generasi ditinggalkan TIDAK membuka gerbang belakangan.
+ *  Timeout bukan vonis exit mati; retry single-flight berbatas,
+ *  tidak menumpuk verifikasi paralel. */
+fun exitGateLateResultOpensGate(generationMatches: Boolean,
+                                timedOut: Boolean): Boolean =
+    generationMatches && !timedOut
+fun exitGateTimeoutLabel(accountLabel: String): String =
+    "Verifikasi exit $accountLabel kedaluwarsa dalam " +
+    "${exitGateTimeoutMs() / 1000} detik. Jalur belum " +
+    "terverifikasi, koneksi tetap ditahan dan tidak " +
+    "dialihkan ke IP asli."
+fun exitGateFlapLabel(accountLabel: String): String =
+    "Koneksi $accountLabel tidak stabil, menunggu jalur " +
+    "tenang. Koneksi tetap ditahan, tidak dialihkan ke IP asli."
+fun exitGateRetryShouldStart(inFlight: Boolean, attempts: Int): Boolean =
+    !inFlight && attempts in 0..2
+/** Loop6 banner scroll: kartu jauh/reduce-motion = lompat
+ *  seketika, dekat = geser halus pendek, sudah terlihat = diam.
+ *  Sorot berhenti kalau kartu tak lagi tampil/bermasalah. */
+fun bannerScrollMode(distancePx: Int, viewportPx: Int,
+                     reduceMotion: Boolean): String = when {
+    viewportPx > 0 && distancePx in 0..viewportPx -> "diam"
+    reduceMotion || viewportPx <= 0 ||
+        distancePx > viewportPx * 2 -> "lompat"
+    else -> "geser"
+}
+fun highlightShouldClear(highlightId: String?, shownIds: List<String>,
+                         problemIds: List<String>): Boolean =
+    highlightId != null &&
+        (highlightId !in shownIds || highlightId !in problemIds)
+/** Loop6 skeleton gerbang satu simpul TalkBack: nama+sebab
+ *  dalam satu label, Kembali tetap tombol terpisah 48dp. */
+fun skeletonGateNodeLabel(accountLabel: String, statusLine: String): String =
+    listOf("Memeriksa jalur koneksi $accountLabel",
+        statusLine).filter { it.isNotBlank() }.joinToString(". ")
+/** Loop6 picker persen per byte file besar: total tak diketahui
+ *  = null (tampil tak tentu/file persen, bukan 0% selamanya);
+ *  persen monoton, batal menghentikan hitungan di pemanggil. */
+fun pickerBytePercent(doneBytes: Long, totalBytes: Long): Int? =
+    if (totalBytes <= 0) null else
+        ((doneBytes.coerceIn(0, totalBytes) * 100) / totalBytes).toInt()
+fun pickerPercentMonotonic(prevPercent: Int, newPercent: Int): Int =
+    maxOf(prevPercent, newPercent).coerceIn(0, 100)
+fun pickerByteProgressLabel(doneBytes: Long, totalBytes: Long,
+                            accountLabel: String): String =
+    pickerBytePercent(doneBytes, totalBytes)?.let {
+        "Menyalin $it% untuk $accountLabel…" }
+        ?: "Menyalin untuk $accountLabel…"
+
+/** Loop7 skeleton tanpa timer tick: label statis maks 8 detik
+ *  (countdown hidup = timer+recompose, TalkBack diam per detik;
+ *  hasil akhir mengubah simpul/status yang sama). */
+fun skeletonGateWaitLabel(accountLabel: String): String =
+    "Memeriksa exit $accountLabel, maks " +
+    "${exitGateTimeoutMs() / 1000} detik. Belum ada data " +
+    "dikirim, halaman ditahan agar tidak dialihkan ke IP asli."
+/** Loop7 sorot tahan fokus: minimal 1,5 detik, sesudah itu
+ *  berhenti saat fokus pindah; daftar berubah/pulih langsung
+ *  berhenti (highlightShouldClear). */
+fun highlightHoldShouldClear(highlightId: String?,
+                             focusedId: String?,
+                             shownIds: List<String>,
+                             problemIds: List<String>,
+                             elapsedMs: Long): Boolean =
+    highlightShouldClear(highlightId, shownIds, problemIds) ||
+        (highlightId != null && focusedId != null &&
+            focusedId != highlightId && elapsedMs >= 1_500)
+/** Loop7 banner daftar berubah: umumkan sekali keadaan akhir,
+ *  bukan tiap flap mentah. */
+fun bannerListChangedLabel(problemCount: Int): String =
+    if (problemCount <= 0)
+        "Daftar berubah, semua akun tersambung."
+    else "Daftar berubah, $problemCount akun masih putus."
+/** Loop7 picker label gabungan byte+file di tonggak yang sama:
+ *  persen byte bila total diketahui, file selalu disebut. */
+fun pickerCombinedProgressLabel(doneFiles: Int, totalFiles: Int,
+                                doneBytes: Long, totalBytes: Long,
+                                accountLabel: String): String =
+    pickerBytePercent(doneBytes, totalBytes)?.let {
+        "Menyalin $it% · $doneFiles dari $totalFiles file " +
+            "untuk $accountLabel…" }
+        ?: pickerProgressLabel(doneFiles, totalFiles, accountLabel)
+/** Loop7 label status diturunkan dari keadaan gerbang saat itu
+ *  juga (event-driven, tanpa polling): timeout != flap !=
+ *  memverifikasi, anti-flap tidak menahan label lama. */
+fun exitGateStatusLabel(accountLabel: String, state: String,
+                        timedOut: Boolean,
+                        flapping: Boolean): String = when {
+    timedOut -> exitGateTimeoutLabel(accountLabel)
+    flapping -> exitGateFlapLabel(accountLabel)
+    state == "memverifikasi" -> skeletonGateWaitLabel(accountLabel)
+    state == "terbuka" -> "$accountLabel tersambung."
+    else -> exitGateBanner(accountLabel)
+}
+/** Loop7 single-flight terikat akun+generasi: hasil verifikasi
+ *  akun/generasi lama tidak membuka gerbang akun baru. */
+fun exitGateSingleFlightKey(accountId: String,
+                            generation: Int): String =
+    "$accountId#$generation"
+fun exitGateResultForKey(resultKey: String,
+                         currentKey: String): Boolean =
+    resultKey.isNotBlank() && resultKey == currentKey
+
+/** Loop8 picker MB manusia dari sumber hitungan sama dgn persen:
+ *  <1MB KB bulat, selain itu MB satu desimal koma. */
+fun pickerSizeLabel(bytes: Long): String {
+    val b = bytes.coerceAtLeast(0)
+    if (b < 1_048_576) return "${(b + 512) / 1024} KB"
+    val tenth = (b * 10 + 524_288) / 1_048_576
+    return "${tenth / 10},${tenth % 10} MB"
+}
+fun pickerCombinedProgressLabelMb(doneFiles: Int, totalFiles: Int,
+                                doneBytes: Long, totalBytes: Long,
+                                accountLabel: String): String =
+    pickerBytePercent(doneBytes, totalBytes)?.let {
+        "Menyalin $it% · $doneFiles dari $totalFiles file · " +
+            "${pickerSizeLabel(doneBytes)} dari " +
+            "${pickerSizeLabel(totalBytes)} untuk $accountLabel…" }
+        ?: pickerProgressLabel(doneFiles, totalFiles, accountLabel)
+/** Loop8 retry avatar/kuota/download satu pintu: izin hanya
+ *  bila gerbang terbuka + kunci akun+generasi masih sama saat
+ *  dispatch DAN saat hasil tiba (retry terjadwal/hasil lama
+ *  sesudah kunci/pindah akun dibuang, bukan fallback). */
+fun retryGatePermit(channel: String, permitKey: String,
+                    currentKey: String,
+                    gateOpen: Boolean): Boolean =
+    channel in listOf("avatar", "kuota", "download") &&
+        gateOpen && exitGateResultForKey(permitKey, currentKey)
+fun retryGatePriority(channel: String): Int = when (channel) {
+    "download" -> 1; "kuota" -> 2; "avatar" -> 3; else -> 9 }
+/** Loop8 banner fokus balik nyata hanya bila fokus sebelumnya
+ *  di banner/kartu yang hilang; di tempat lain jangan dicuri. */
+fun bannerFocusShouldSteal(prevFocusGoneOrBanner: Boolean,
+                           bannerVisible: Boolean): Boolean =
+    prevFocusGoneOrBanner && bannerVisible
+/** Loop8 posisi WebView TalkBack: pulihkan hanya akun+chat
+ *  sama + halaman stabil; ragu = fallback judul akun, bukan
+ *  tebakan konteks. Umumkan tersambung sekali sesudah mendarat. */
+fun webViewPositionRestore(accountId: String, chatId: String,
+                           savedAccountId: String,
+                           savedChatId: String,
+                           pageStable: Boolean): String =
+    if (pageStable && accountId.isNotBlank() &&
+            accountId == savedAccountId && chatId.isNotBlank() &&
+            chatId == savedChatId) "pulihkan" else "judul"
+fun connectedAnnounceOnceLabel(accountLabel: String): String =
+    "$accountLabel tersambung lagi."
+/** Loop8 anti-flap: keadaan akhir menetap wajib diumumkan
+ *  sekali, tidak ditelan jendela anti-flap. */
+fun flapFinalAnnounceLabel(accountLabel: String,
+                           connected: Boolean,
+                           cause: String): String =
+    if (connected) connectedAnnounceOnceLabel(accountLabel)
+    else "$accountLabel masih terputus: $cause. Coba lagi tersedia."
+
+/** Loop9 dedupe retry: kunci akun+sebab+generasi; pemicu
+ *  duplikat tidak bikin antrean/pengumuman/label baru. */
+fun retryDedupeKey(accountId: String, cause: String,
+                   generation: Int): String =
+    "$accountId|$cause#$generation"
+/** Loop9 label antre statis (tanpa timer/tick): kanal dedupe
+ *  urut prioritas loop8, teks satu baris slot status sama. */
+fun retryQueueLabel(accountLabel: String,
+                    channels: List<String>): String {
+    val names = channels.distinct()
+        .sortedBy { retryGatePriority(it) }.map { when (it) {
+            "download" -> "unduhan"; "kuota" -> "kuota"
+            "avatar" -> "avatar"; else -> it } }
+    if (names.isEmpty()) return ""
+    return "$accountLabel menunggu exit terverifikasi. " +
+        "Antre: ${names.joinToString(", ")}."
+}
+fun retryWaitPositionLabel(position: Int, total: Int): String =
+    if (total <= 1) "Menunggu giliran"
+    else "Menunggu giliran • ${position.coerceIn(1, total)} " +
+        "dari $total"
+/** Loop9 banner fokus view sendiri: satu simpul TalkBack,
+ *  label persis jumlah + posisi berikutnya. */
+fun bannerFocusLabel(problemCount: Int, position: Int,
+                     total: Int): String =
+    "⚠ $problemCount akun putus. Lihat berikutnya, " +
+        "${position.coerceAtLeast(1)} dari ${total.coerceAtLeast(1)}."
+/** Loop9 redirect/resume download: tiap hop izin ulang
+ *  akun+generasi + https; resume lintas generasi ditolak. */
+fun redirectGatePermit(permitKey: String, currentKey: String,
+                       gateOpen: Boolean,
+                       targetHttps: Boolean): Boolean =
+    targetHttps && retryGatePermit("download", permitKey,
+        currentKey, gateOpen)
+/** Loop9 judul cache event navigasi: bawa umur, bukan
+ *  keadaan sekarang, tanpa polling JS. */
+fun titleCacheLabel(accountLabel: String, title: String,
+                    ageMs: Long): String {
+    val clean = title.trim().take(80)
+    if (clean.isBlank()) return accountLabel
+    val age = when {
+        ageMs < 60_000 -> "baru saja"
+        ageMs < 3_600_000 -> "${ageMs / 60_000} menit lalu"
+        else -> "${ageMs / 3_600_000} jam lalu" }
+    return "$accountLabel, $clean, $age."
+}
+fun webViewReturnLabel(accountLabel: String,
+                       restored: Boolean): String =
+    if (restored) "$accountLabel tersambung lagi, " +
+        "kembali ke posisi sebelumnya."
+    else connectedAnnounceOnceLabel(accountLabel)
+
+
+/** Loop10 antre retry prioritas nyata lintas kanal + aging:
+ *  download>kuota>avatar, menunggu >=60dtk naik satu tingkat
+ *  (maks tingkat download) biar kanal rendah tidak kelaparan.
+ *  Urutan tampil = urutan dispatch; label posisi dihitung saat
+ *  fokus/dispatch, tidak disimpan basi. */
+fun retryQueueOrder(items: List<Pair<String, Long>>): List<String> =
+    items.distinctBy { it.first }.sortedWith(
+        compareBy<Pair<String, Long>> {
+            maxOf(1, retryGatePriority(it.first) -
+                (it.second.coerceAtLeast(0) / 60_000).toInt())
+        }.thenByDescending { it.second }
+            .thenBy { retryGatePriority(it.first) })
+        .map { it.first }
+/** Loop10 dispatch antre dicek ulang saat jalan (bukan saat
+ *  masuk antre): akun/generasi/gate berubah = tidak keluar. */
+fun retryDispatchPermit(channel: String, permitKey: String,
+                        currentKey: String, gateOpen: Boolean,
+                        stillQueued: Boolean): Boolean =
+    stillQueued && retryGatePermit(channel, permitKey,
+        currentKey, gateOpen)
+fun retryQueueCancelLabel(accountLabel: String): String =
+    "Antrean $accountLabel dibatalkan. Akun lain tetap " +
+    "berjalan. Halaman, avatar, dan kuota tidak dimuat ulang."
+fun cardWaitLabel(position: Int, total: Int,
+                  active: Boolean): String =
+    if (active) "Memverifikasi exit…"
+    else retryWaitPositionLabel(position, total)
+/** Loop10 audit DNS/rute native: akun proxy/strict hanya lewat
+ *  proxy akun saat gate terbuka; direct hanya akun tanpa proxy
+ *  non-strict pilihan user, atau updater app tanpa data akun.
+ *  Selain itu tahan (nol DNS resolver asli). */
+fun nativeRequestRoute(path: String, accountType: String,
+                       strict: Boolean, gateOpen: Boolean): String =
+    when {
+        path == "updater" -> "direct-app"
+        accountType == "none" && !strict -> "direct-pilihan"
+        accountType != "none" && gateOpen -> "proxy"
+        else -> "tahan"
+    }
+/** Loop10 SW registrasi lama dibersihkan saat identitas/exit
+ *  berganti; selama gate tutup fetch/update SW tetap 503. */
+fun serviceWorkerCleanupOn(event: String): Boolean =
+    event in setOf("logout", "login-ulang", "ganti-akun",
+        "hapus-akun", "ganti-exit", "impor-cookie")
+fun sessionPreparingLabel(accountLabel: String): String =
+    switchSkeletonLabel(accountLabel)
+/** Loop10 jangkar semantik tanpa isi pesan: peran+hash nama+
+ *  akun+chat+generasi cocok semua + halaman stabil, selain
+ *  itu fallback judul (ragu = judul, bukan tebakan). */
+fun semanticAnchorRestore(accountId: String, chatId: String,
+                          generation: Int, savedAccountId: String,
+                          savedChatId: String, savedGeneration: Int,
+                          role: String, nameHash: String,
+                          pageStable: Boolean): String =
+    if (pageStable && accountId.isNotBlank() &&
+            accountId == savedAccountId && chatId.isNotBlank() &&
+            chatId == savedChatId && generation == savedGeneration &&
+            role.isNotBlank() && nameHash.isNotBlank())
+        "jangkar" else "judul"
+/** Loop10 umumkan tersambung hanya sesudah fokus mendarat
+ *  (atau batas waktu habis), sekali saja dari jalur mana pun. */
+fun connectedAnnounceAfterFocus(accountLabel: String,
+                                focusLanded: Boolean,
+                                timedOut: Boolean,
+                                restored: Boolean,
+                                alreadyAnnounced: Boolean): String? =
+    if (alreadyAnnounced || (!focusLanded && !timedOut)) null
+    else webViewReturnLabel(accountLabel, restored)
+
+/** Loop11 pill menunggu TERLIHAT di baris status kartu yang
+ *  sudah ada (bukan baris baru): visual 28dp non-interaktif,
+ *  kartu/urutan tidak pindah, anti-scroll 6 akun utuh.
+ *  Batal antre tetap di menu/detail (target sentuh 48dp). */
+fun waitPillLabel(position: Int, total: Int,
+                  active: Boolean): String =
+    "⏳ " + cardWaitLabel(position, total, active)
+fun waitPillHeightDp(): Int = 28
+/** Loop11 SW cleanup harus TERverifikasi sebelum load akun
+ *  baru: pending=tunggu (skeleton Menyiapkan sesi), timeout/
+ *  gagal=kunci dgn sebab manusia, bersih=buka. Tanpa polling:
+ *  event selesai Promise JS saja. */
+fun swCleanupGate(pending: Boolean, verified: Boolean,
+                  timedOut: Boolean): String = when {
+    verified -> "buka"
+    timedOut -> "kunci"
+    pending -> "tunggu"
+    else -> "buka"
+}
+fun sessionNotReadyLabel(accountLabel: String): String =
+    "Sesi $accountLabel belum siap. $accountLabel belum " +
+    "dibuka agar sesi akun lain tidak tercampur."
+/** Loop11 audit direct: updater TIDAK cek otomatis di
+ *  background (direct diam = bocor IP asli+waktu pakai);
+ *  hanya manual ketukan user, tanpa data akun, label jujur.
+ *  PathTest hanya ketukan user lewat exit akun; log rute
+ *  teredaksi (tanpa IP/host/proxy). */
+fun updaterRoute(manual: Boolean): String =
+    if (manual) "direct-app-manual" else "tahan-manual"
+fun updaterRouteLabel(): String =
+    "cek update jalur app langsung, tanpa data akun"
+fun routeLogLabel(path: String, ok: Boolean): String =
+    if (ok) "$path exit terverifikasi (rute akun, teredaksi)"
+    else "$path gagal tertutup, tidak fallback direct"
+
+/** Loop12 PathTest direct DIHAPUS dari jalur rilis: akun
+ *  tanpa proxy (ketat maupun tidak) tidak dites direct —
+ *  server tujuan melihat IP asli dan hasil direct bukan
+ *  bukti exit akun. Hanya akun proxy lewat exit-nya. */
+fun pathTestRoute(accountType: String, strict: Boolean): String =
+    when {
+        accountType != "none" -> "proxy"
+        strict -> "tahan-ketat"
+        else -> "tahan-direct"
+    }
+fun pathTestDirectLabel(accountLabel: String): String =
+    "Tes jalur langsung $accountLabel tidak dijalankan. " +
+    "Hasil tes langsung tidak memverifikasi exit akun mana pun."
+/** Loop12 updater TIDAK lewat proxy akun (mengikat update ke
+ *  akun aktif + gagal saat exit mati): manual jalur app
+ *  langsung berlabel saja, gagal = berhenti, tidak pindah
+ *  jalur diam-diam. Progres diumumkan tonggak saja. */
+fun updaterFailLabel(): String =
+    "Update belum bisa diperiksa lewat jalur app langsung. " +
+    "Tidak ada jalur lain yang dipakai."
+fun updaterProgressMilestone(pct: Int, announced: Int): Int =
+    listOf(100, 50, 0).firstOrNull { pct >= it && it > announced } ?: -1
+/** Loop12 antre bersama lintas slot/akun: dedupe akun+kanal,
+ *  cap 3 kanal per akun (satu akun tidak monopoli), urutan
+ *  prioritas+aging 60dtk sama retryQueueOrder, seri stabil
+ *  akun+kanal. Dispatch tetap dicek ulang akun+generasi+gate
+ *  (retryDispatchPermit); item logout/ganti akun dibuang
+ *  pemanggil. Pengumuman dedupe akun+sebab+generasi. */
+fun sharedQueueOrder(
+    items: List<Triple<String, String, Long>>
+): List<Pair<String, String>> {
+    val perAccount = mutableMapOf<String, Int>()
+    return items.distinctBy { it.first to it.second }
+        .sortedWith(compareBy<Triple<String, String, Long>> {
+            maxOf(1, retryGatePriority(it.second) -
+                (it.third.coerceAtLeast(0) / 60_000).toInt())
+        }.thenByDescending { it.third }
+            .thenBy { it.first }.thenBy { it.second })
+        .filter { (perAccount.merge(it.first, 1, Int::plus) ?: 1) <= 3 }
+        .map { it.first to it.second }
+}
+fun queueAnnounceKey(accountId: String, cause: String,
+                     generation: Int): String =
+    retryDedupeKey(accountId, cause, generation)
+
+/** Loop13 dispatch antre bersama dicek ulang saat jalan:
+ *  item akun lain (logout/ganti akun), generasi basi, gate
+ *  tutup, sudah dibatalkan, atau lewat cap 3 kanal/akun
+ *  tidak pernah keluar. Slot beda proses: registry lintas
+ *  proses belum ada, jadi izin ini dipakai dispatch slot
+ *  pemilik item; label gabungan tidak diklaim. */
+fun sharedQueueDispatchPermit(
+    itemAccountId: String, itemGeneration: Int,
+    currentAccountId: String, currentGeneration: Int,
+    gateOpen: Boolean, stillQueued: Boolean,
+    queuedForAccount: Int): Boolean =
+    itemAccountId.isNotBlank() &&
+        itemAccountId == currentAccountId &&
+        itemGeneration == currentGeneration &&
+        gateOpen && stillQueued &&
+        queuedForAccount in 1..3
+/** Loop13 pill menunggu tumbuh di slot status sendiri saat
+ *  font besar: 28dp normal, 32dp font >1,15; kartu/urutan
+ *  tidak pindah, teks tidak terpotong fixed-height. */
+fun waitPillHeightDp(fontScale: Float): Int =
+    if (fontScale > 1.15f) 32 else 28
+/** Loop13 batal updater atomik: berhenti nyata, parsial
+ *  dibuang, tidak ada resume/installer tanpa ketukan baru,
+ *  tidak pindah jalur. */
+fun updaterCancelLabel(): String = "Batalkan unduhan"
+fun updaterCancelledLabel(): String =
+    "Unduhan update dibatalkan. Versi sekarang tetap " +
+    "dipakai. Tidak ada jalur lain yang dipakai."
+fun updaterCancelRequestedLabel(): String =
+    "Membatalkan unduhan update…"
+/** Loop13 ringkasan PathTest sekali, tanpa IP/rute/exit:
+ *  cukup lolos/gagal/tidak dijalankan + sebab kelasnya,
+ *  aman dibaca TalkBack/disalin, status kartu tak berubah
+ *  gara-gara ringkasan ini. */
+fun pathTestSummaryLabel(accountLabel: String,
+                         state: String): String = when (state) {
+    "lolos" -> "Tes jalur $accountLabel selesai: lolos, " +
+        "exit terverifikasi lewat rute akun."
+    "tidak-dijalankan" -> pathTestDirectLabel(accountLabel)
+    else -> "Tes jalur $accountLabel selesai: gagal, " +
+        "proxy gagal, tidak fallback direct."
+}
+
+/** Loop14 registry antre lintas proses DITOLAK: slot beda
+ *  proses (:slotN), file/IPC bersama = lock basi sesudah
+ *  proses mati + permukaan palsu. Antre jujur per-slot;
+ *  label gabungan/posisi hanya bila registry nyata ada. */
+fun queueScopeHonestLabel(crossProcessRegistry: Boolean,
+                          position: Int, total: Int): String =
+    if (crossProcessRegistry)
+        retryWaitPositionLabel(position, total)
+    else "Menunggu di slot ini"
+fun queueScopeTalkBackLabel(crossProcessRegistry: Boolean,
+                            position: Int, total: Int): String =
+    if (crossProcessRegistry)
+        retryWaitPositionLabel(position, total)
+    else "Menunggu giliran di slot ini, antre per slot " +
+        "bukan gabungan"
+/** Loop14 pill angka lebar tetap: lebar minimum dipesan
+ *  dari digit total + font besar, posisi berubah pill
+ *  tidak melebar-menyempit, kartu tidak pindah. */
+fun waitPillMinWidthDp(total: Int, fontScale: Float): Int {
+    val digits = total.coerceAtLeast(1).toString().length
+    val base = if (fontScale > 1.15f) 176 else 152
+    return base + (digits - 1) * 16
+}
+/** Loop14 batal updater satu pengumuman: permukaan mana
+ *  pun (banner/Pengaturan) kunci unduhan sama, batal
+ *  kedua diam; fokus balik tombol pembuka, gagal fokus
+ *  judul gagal. */
+fun updaterCancelAnnounceKey(version: String): String =
+    "updater-cancel:$version"
+fun updaterTerminalFocus(cancelled: Boolean,
+                         opener: String): String =
+    if (cancelled) opener else "judul-gagal"
+/** Loop14 baris hasil PathTest 48dp permukaan tes (bukan
+ *  slot status kartu), satu simpul tanpa IP/rute/exit,
+ *  log liveRegion mati terbaca saat difokus saja. */
+fun pathTestResultRowDp(): Int = 48
+/** Loop15 batal updater semua tahap: state terminal batal
+ *  menang race konek/unduh/hash/rename, parsial/APK yatim
+ *  dibuang, installer tidak dibuka. Wording pengguna tanpa
+ *  istilah tahap; hash/rename jujur menunggu tahap selesai
+ *  (cek batal tiap potongan hash di Updater). */
+fun updaterCancelStageWins(stage: String): Boolean =
+    stage in listOf("konek", "unduh", "hash", "rename")
+fun updaterCancelStageLabel(stage: String): String =
+    if (stage == "hash" || stage == "rename")
+        "Membatalkan sesudah tahap ini selesai…"
+    else updaterCancelRequestedLabel()
+/** Loop15 pengumuman antre satu pintu queueAnnounceKey:
+ *  label per slot boleh beda, liveRegion hanya teks ini
+ *  (mulai/selesai/gagal final), slot lain diam. */
+fun queueAnnounceLabel(accountLabel: String, phase: String,
+                       cause: String = ""): String = when (phase) {
+    "mulai" -> "Retry $accountLabel mulai"
+    "selesai" -> "$accountLabel tersambung lagi"
+    "gagal" -> "$accountLabel gagal tersambung" +
+        if (cause.isBlank()) "" else ", $cause"
+    else -> ""
+}
+/** Loop15 pill semantics gabung label kartu, bukan simpul
+ *  TalkBack terpisah; tetap jujur per-slot, posisi gabungan
+ *  tidak diklaim selama registry lintas proses ditolak. */
+fun waitPillCardSemanticsLabel(accountLabel: String,
+                               crossProcessRegistry: Boolean,
+                               position: Int, total: Int): String =
+    "$accountLabel, " + queueScopeTalkBackLabel(
+        crossProcessRegistry, position, total)
+/** Loop15 pindah cepat: skeleton identitas tujuan seketika
+ *  (nama tujuan, bukan frame akun lama/hitam polos), fade
+ *  maks 150ms, kurangi-gerak = seketika. */
+fun switchSkeletonLabel(accountLabel: String): String =
+    "Menyiapkan sesi $accountLabel…"
+fun switchFadeMs(reducedMotion: Boolean): Int =
+    if (reducedMotion) 0 else 150
+/** Loop15 foreground lawan download slot lain: load
+ *  foreground tidak antre di belakang download, download
+ *  pause sesaat lalu lanjut (aging cegah kelaparan).
+ *  Verifikasi exit jalur prioritas terbatas maks 2 bersamaan,
+ *  tidak memotong socket download, tidak lewati gerbang. */
+fun foregroundDownloadAction(foregroundLoading: Boolean,
+                             downloadRunning: Boolean): String =
+    if (foregroundLoading && downloadRunning) "pause-download"
+    else if (downloadRunning) "lanjut-download" else "idle"
+fun exitVerifyLanePermit(activeVerifications: Int): Boolean =
+    activeVerifications in 0..1
+
+/** Loop16 jalur verifikasi exit maks 2, satu dicadangkan
+ *  foreground: background hanya jalan bila jalur kosong,
+ *  foreground boleh pakai jalur kedua. Permit wajib dilepas
+ *  di semua terminal (sukses/gagal/timeout/batal/basi),
+ *  kalau tidak gerbang macet permanen. Batas ini per proses;
+ *  slot :slotN beda proses, label global tidak diklaim. */
+fun exitVerifyLanePermitFor(activeVerifications: Int,
+                            foreground: Boolean): Boolean =
+    if (foreground) exitVerifyLanePermit(activeVerifications)
+    else activeVerifications == 0
+fun exitVerifyPermitRelease(stage: String): Boolean =
+    stage in listOf("sukses", "gagal", "timeout", "batal",
+        "generasi-basi", "destroy")
+fun exitVerifyWaitLabel(accountLabel: String): String =
+    // Loop17 batas global lintas proses belum nyata:
+    // label per-slot jujur, jangan klaim giliran global.
+    "$accountLabel menunggu di slot ini"
+fun exitVerifyRunningLabel(accountLabel: String): String =
+    "Memeriksa exit $accountLabel, maks 8 detik"
+/** Loop16 pause download demi foreground: hanya yang bisa
+ *  resume (Accept-Ranges), hysteresis 300ms sebelum pause
+ *  + 500ms tenang sebelum resume anti-flap switch cepat.
+ *  Tidak resumable = lanjut, jangan unduh ulang dari nol. */
+fun downloadPauseDecision(foregroundLoading: Boolean,
+                          resumable: Boolean,
+                          foregroundMs: Long,
+                          paused: Boolean,
+                          foregroundIdleMs: Long): String = when {
+    !resumable -> "lanjut-tidak-resumable"
+    foregroundLoading && foregroundMs >= 300 -> "pause"
+    paused && foregroundIdleMs < 500 -> "pause"
+    paused -> "resume"
+    else -> "lanjut"
+}
+/** Resume izin ulang akun+generasi+gerbang: berubah = batal,
+ *  bukan lanjut socket lama lintas exit/akun. */
+fun downloadResumeAllowed(sameAccount: Boolean,
+                          sameGeneration: Boolean,
+                          gateAllows: Boolean): Boolean =
+    sameAccount && sameGeneration && gateAllows
+fun downloadPauseLabel(accountLabel: String,
+                       foregroundLabel: String): String =
+    "Download $accountLabel dijeda agar halaman " +
+        "$foregroundLabel dimuat. Lanjut otomatis sesudahnya."
+fun downloadResumeLabel(accountLabel: String): String =
+    "Download $accountLabel dilanjutkan."
+fun downloadPauseButtonLabel(paused: Boolean): String =
+    if (paused) "Lanjutkan unduhan" else "Jeda unduhan"
+/** Loop16 fokus balik berantai satu lompatan: pembuka ->
+ *  banner -> judul, berhenti di yang masih ada, umumkan
+ *  sekali sesudah mendarat/timeout, tidak muter balik. */
+fun focusChainTarget(openerExists: Boolean,
+                     bannerExists: Boolean): String = when {
+    openerExists -> "pembuka"
+    bannerExists -> "banner"
+    else -> "judul"
+}
+fun announceAfterFocusLanded(focusLanded: Boolean,
+                             timedOut: Boolean,
+                             alreadyAnnounced: Boolean): Boolean =
+    !alreadyAnnounced && (focusLanded || timedOut)
+fun pathTestCloseFocus(openerExists: Boolean): String =
+    if (openerExists) "pembuka" else "judul"
+
+/** Loop17 jeda manual menang atas otomatis: dispatcher
+ *  tidak pernah melanjutkan jeda manual, label beda.
+ *  Lanjut manual saat foreground sibuk = antre giliran,
+ *  bukan menabrak prioritas, bukan diam. */
+fun downloadManualPauseLabel(accountLabel: String): String =
+    "Download $accountLabel dijeda olehmu. " +
+        "Tidak lanjut otomatis."
+fun downloadResumeQueueLabel(accountLabel: String): String =
+    "Download $accountLabel menunggu giliran lanjut."
+fun downloadPauseOwner(manualPaused: Boolean,
+                       autoPaused: Boolean): String = when {
+    manualPaused -> "manual"
+    autoPaused -> "otomatis"
+    else -> "jalan"
+}
+/** Aging jeda otomatis >=5 menit: tawarkan lanjut/batal,
+ *  parsial tidak dihapus/dibatalkan diam-diam. Jeda
+ *  manual tidak kena aging, keputusan pengguna. */
+fun downloadPauseAgingAction(manualPaused: Boolean,
+                             pausedMs: Long): String = when {
+    manualPaused -> "tetap-manual"
+    pausedMs >= 300_000L -> "tawarkan-lanjut-batal"
+    else -> "tunggu"
+}
+/** MB satu desimal koma, tabular di UI; TalkBack satuan
+ *  dieja + persen, liveRegion tonggak saja. */
+fun downloadMbLabel(doneBytes: Long, totalBytes: Long): String {
+    fun mb(b: Long): String {
+        val v = b.coerceAtLeast(0L) * 10L / 1048576L
+        return "${v / 10},${v % 10}"
+    }
+    return if (totalBytes > 0)
+        "${mb(doneBytes)} dari ${mb(totalBytes)} MB"
+    else "${mb(doneBytes)} MB"
+}
+fun downloadMbTalkBackLabel(doneBytes: Long,
+                            totalBytes: Long): String =
+    if (totalBytes > 0) downloadMbLabel(doneBytes, totalBytes)
+        .replace(" MB", " megabita") +
+        ", ${(doneBytes.coerceAtLeast(0L) * 100L /
+            totalBytes).coerceIn(0L, 100L)}%"
+    else downloadMbLabel(doneBytes, totalBytes)
+        .replace(" MB", " megabita")
+fun downloadPausedStateLabel(paused: Boolean,
+                             manualPaused: Boolean): String =
+    when {
+        manualPaused -> "dijeda olehmu"
+        paused -> "dijeda"
+        else -> "sedang berjalan"
+    }
+/** Permit verifikasi: release idempotent per generasi
+ *  (terminal mana pun menang, lepas sekali), hanya di
+ *  memori — tersimpan/restart = tidak berlaku, jangan
+ *  fail-open membuka gerbang tanpa verifikasi baru. */
+fun exitVerifyPermitReleaseOnce(alreadyReleased: Boolean,
+                                stage: String): Boolean =
+    !alreadyReleased && exitVerifyPermitRelease(stage)
+fun exitVerifyPermitValid(sameProcessGeneration: Boolean,
+                          persisted: Boolean): Boolean =
+    sameProcessGeneration && !persisted
+/** Probe verifikasi wajib DNS jarak jauh lewat proxy;
+ *  tanpa proxy = blokir, resolver asli tidak melihat. */
+fun exitProbeDnsMode(proxyConfigured: Boolean): String =
+    if (proxyConfigured) "dns-jarak-jauh-lewat-proxy"
+    else "blokir-tanpa-proxy"
+/** Antre dispatcher basi dibuang saat dispatch (logout/
+ *  ganti akun/generasi), bukan dijalankan lalu dibuang. */
+fun dispatchQueueItemAllowed(itemAccountId: String,
+                             currentAccountId: String,
+                             sameGeneration: Boolean,
+                             loggedIn: Boolean): Boolean =
+    loggedIn && sameGeneration &&
+        itemAccountId == currentAccountId
+/** Umumkan sesudah fokus: token sekali pakai, callback
+ *  mendarat vs timeout berlomba yang pertama menang. */
+fun announceTokenClaim(alreadyClaimed: Boolean): Boolean =
+    !alreadyClaimed
+/** Target rantai fokus basi (akun/layar/generasi lama)
+ *  dibuang, lanjut banner lalu judul, tidak muter. */
+fun focusChainTargetValidated(openerExists: Boolean,
+                              openerCurrent: Boolean,
+                              bannerExists: Boolean): String =
+    focusChainTarget(openerExists && openerCurrent,
+        bannerExists)
+
+/** Loop18 tombol jeda satu slot lebar kunci label
+ *  terpanjang; aging kedaluwarsa label unduh ulang
+ *  sebelum ketuk, MB tidak balik nol diam-diam. */
+fun downloadPauseButtonWidthLabel(): String =
+    "Lanjutkan unduhan"
+fun downloadPauseButtonStateLabel(state: String): String =
+    when (state) {
+        "kedaluwarsa" -> "Unduh ulang"
+        "dijeda" -> "Lanjutkan unduhan"
+        else -> "Jeda unduhan" }
+fun downloadAgingExpiredLabel(accountLabel: String): String =
+    "Download $accountLabel dijeda lama dan harus " +
+        "diunduh ulang dari awal."
+fun downloadAgingExpiredShortLabel(): String =
+    "Jeda kedaluwarsa • unduh ulang diperlukan"
+fun downloadPauseAgingMinutesLabel(pausedMs: Long): String =
+    if (pausedMs >= 60_000L)
+        "dijeda ${pausedMs / 60_000L} menit" else ""
+/** Antre basi: latar diam, aksi pengguna berpesan. */
+fun dispatchStaleLabel(channel: String,
+                       accountLabel: String): String =
+    if (channel == "download")
+        "Download $accountLabel dibatalkan karena sesi " +
+            "$accountLabel berakhir. Login ulang untuk " +
+            "mengunduh lagi."
+    else ""
+/** Token umumkan terikat kejadian+akun+generasi. */
+fun announceTokenKey(event: String, accountId: String,
+                     generation: Int): String =
+    "$event:$accountId:$generation"
+
+/** Loop19 permit CAS terminal eksplisit: transisi pertama
+ *  dari "jalan" ke terminal menang, terminal lain sesudahnya
+ *  kalah dan tidak mengubah state/melepas permit lagi.
+ *  Wiring memakai compareAndSet, helper ini kontraknya. */
+fun exitVerifyPermitNextState(current: String,
+                              stage: String): String =
+    if (current != "jalan") current
+    else if (exitVerifyPermitRelease(stage)) stage
+    else current
+fun exitVerifyPermitCasWon(current: String,
+                           stage: String): Boolean =
+    exitVerifyPermitNextState(current, stage) != current
+/** Loop19 token umumkan bounded: hidup melewati jendela
+ *  fokus/timeout (30dtk), dibersihkan saat klaim berikutnya
+ *  (tanpa timer/polling), set dibatasi buang tertua. Token
+ *  belum kedaluwarsa tidak dibuang agresif. */
+fun announceTokenExpired(claimedAtMs: Long, nowMs: Long,
+                         windowMs: Long = 30_000L): Boolean =
+    nowMs - claimedAtMs >= windowMs
+fun announceTokenPrune(claimedAt: Map<String, Long>,
+                       nowMs: Long,
+                       maxKeys: Int = 32): Map<String, Long> {
+    val live = claimedAt.filterValues {
+        !announceTokenExpired(it, nowMs) }
+    if (live.size <= maxKeys) return live
+    return live.entries.sortedByDescending { it.value }
+        .take(maxKeys).associate { it.key to it.value }
+}
+/** Loop19 bar unduhan in-app satu slot aksi: label baris
+ *  tetap, MB parsial lama + biaya unduh ulang penuh tampil
+ *  SEBELUM ketuk (bukan reset diam sesudah ketuk); sesudah
+ *  ketuk Unduh ulang MB mulai 0,0 jujur. */
+fun downloadInAppAction(state: String): String = when (state) {
+    "jalan" -> "jeda"
+    "dijeda" -> "lanjut"
+    "kedaluwarsa" -> "unduh-ulang"
+    else -> "diam" }
+fun downloadInAppBarLabel(state: String, accountLabel: String,
+                          doneBytes: Long,
+                          totalBytes: Long,
+                          otherCount: Int = 0): String =
+    (when (state) {
+    "kedaluwarsa" -> downloadAgingExpiredShortLabel() +
+        " • parsial " + downloadMbLabel(doneBytes, totalBytes) +
+        " • unduh ulang penuh " +
+        downloadMbLabel(totalBytes, totalBytes)
+    "dijeda" -> "Unduhan $accountLabel dijeda • " +
+        downloadMbLabel(doneBytes, totalBytes)
+    "membatalkan" -> "Membatalkan unduhan $accountLabel… • " +
+        downloadMbLabel(doneBytes, totalBytes)
+    "mengunduh-ulang" -> "Mengunduh ulang $accountLabel • " +
+        downloadMbLabel(0L, totalBytes)
+    else -> "Mengunduh $accountLabel • " +
+        downloadMbLabel(doneBytes, totalBytes) }) +
+        downloadBarOtherLabel(otherCount)
+fun downloadInAppSemanticsLabel(state: String,
+                                accountLabel: String,
+                                doneBytes: Long,
+                                totalBytes: Long,
+                                pausedMs: Long,
+                                otherCount: Int = 0): String {
+    val aging = downloadPauseAgingMinutesLabel(pausedMs)
+    return downloadPauseButtonStateLabel(state) + ", " +
+        downloadInAppBarLabel(state, accountLabel,
+            doneBytes, totalBytes, otherCount)
+            .replace(" MB", " megabita") +
+        if (aging.isBlank()) "" else ", $aging" }
+
+/** Loop20 final satu bar multi-job jujur: bar tetap satu
+ *  (anti-scroll), job lain disebut hitungannya, detail +
+ *  batal per job tetap di notifikasi per job. Batal user
+ *  (bar/notifikasi) selalu membunuh restart aging pending;
+ *  restart hanya jalan tanpa batal user. Tombol mati saat
+ *  membatalkan, jeda mati saat tidak ada aksi jeda. */
+fun downloadBarOtherLabel(otherCount: Int): String = when {
+    otherCount <= 0 -> ""
+    otherCount == 1 -> " • 1 unduhan lain"
+    else -> " • $otherCount unduhan lain" }
+fun downloadOtherActiveCount(activeIds: Set<Int>,
+                             shownId: Int): Int =
+    activeIds.count { it != shownId }
+fun downloadRestartAfterCancel(restartPending: Boolean,
+                               userCancelled: Boolean): Boolean =
+    restartPending && !userCancelled
+fun downloadPauseEnabled(state: String): Boolean =
+    downloadInAppAction(state) != "diam"
+fun downloadCancelEnabled(state: String): Boolean =
+    state.isNotBlank() && state != "membatalkan"

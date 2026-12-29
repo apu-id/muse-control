@@ -98,7 +98,9 @@ object Updater {
      * Bila asset .sha256 ada, verifikasi WAJIB: gagal ambil/hash tidak
      * cocok = berhenti, file parsial dihapus, installer tidak dibuka.
      */
-    fun download(c: Context, r: ReleaseInfo, onProgress: (Float) -> Unit): File {
+    fun download(c: Context, r: ReleaseInfo, onProgress: (Float) -> Unit,
+                 cancelled: () -> Boolean = { false },
+                 registerCancel: ((() -> Unit) -> Unit) = {}): File {
         val current = currentVersion(c)
         require(isNewerRelease(r.version, current)) {
             "downgrade-ditolak: rilis ${r.version} tidak lebih baru dari $current"
@@ -107,7 +109,24 @@ object Updater {
         val out = File(dir, "muse-control-${r.version}.apk")
         val tmp = File(dir, "download.part")
         try {
-            val conn = get(r.apkUrl)
+            // Loop13 batal atomik: cek sebelum konek, tiap
+            // potongan, sebelum verifikasi hash, dan sebelum
+            // rename/installer. Batal = parsial dibuang di
+            // catch, tidak ada resume tanpa ketukan baru.
+            require(!cancelled()) { "dibatalkan-user" }
+            // Loop14 batal disconnect socket segera: pemanggil
+            // menyimpan aksi ini, ketuk Batal memutus koneksi
+            // aktif (bukan nunggu read timeout antar potongan).
+            // Satu state terminal menang: cek cancelled tetap
+            // sebelum hash/rename, parsial dibuang di catch.
+            fun track(conn: HttpURLConnection): HttpURLConnection {
+                registerCancel { runCatching { conn.disconnect() } }
+                if (cancelled()) {
+                    runCatching { conn.disconnect() }
+                    require(false) { "dibatalkan-user" } }
+                return conn
+            }
+            val conn = track(get(r.apkUrl))
             require(conn.responseCode == 200) { "http ${conn.responseCode}" }
             val total = if (r.apkSize > 0) r.apkSize else conn.contentLengthLong
             var done = 0L
@@ -115,6 +134,7 @@ object Updater {
                 tmp.outputStream().use { output ->
                     val buf = ByteArray(64 * 1024)
                     while (true) {
+                        require(!cancelled()) { "dibatalkan-user" }
                         val n = input.read(buf)
                         if (n < 0) break
                         output.write(buf, 0, n); done += n
@@ -122,9 +142,11 @@ object Updater {
                     }
                 }
             }
+            require(!cancelled()) { "dibatalkan-user" }
             if (r.apkSize > 0) require(done == r.apkSize) { "ukuran unduhan tidak cocok" }
             if (r.shaUrl != null) {
-                val shaConn = get(r.shaUrl)
+                require(!cancelled()) { "dibatalkan-user" }
+                val shaConn = track(get(r.shaUrl))
                 require(shaConn.responseCode == 200) {
                     "sha256-gagal-diambil: http ${shaConn.responseCode}, update berhenti"
                 }
@@ -134,18 +156,29 @@ object Updater {
                 val digest = MessageDigest.getInstance("SHA-256")
                 tmp.inputStream().use { input ->
                     val buf = ByteArray(64 * 1024)
-                    while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+                    while (true) {
+                        // Loop15 batal tahap hash: cek tiap
+                        // potongan, bukan sesudah hash penuh.
+                        require(!cancelled()) { "dibatalkan-user" }
+                        val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
                 }
+                require(!cancelled()) { "dibatalkan-user" }
                 val actual = digest.digest().joinToString("") { "%02x".format(it) }
                 require(expected == actual) {
                     "sha256-tidak-cocok: APK tidak sesuai rilis, update berhenti"
                 }
             }
+            require(!cancelled()) { "dibatalkan-user" }
             if (out.exists()) out.delete()
             require(tmp.renameTo(out)) { "gagal menyimpan APK" }
+            // Loop15 batal sesudah rename: terminal batal
+            // menang, APK yatim dibuang di catch, installer
+            // tidak dibuka pemanggil.
+            require(!cancelled()) { "dibatalkan-user" }
             return out
         } catch (e: Exception) {
             tmp.delete()
+            if (cancelled()) out.delete()
             throw e
         }
     }
