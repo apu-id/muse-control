@@ -2565,7 +2565,11 @@ fun dataSuffixDecision(installed: String, accountId: String): String =
     when { installed.isEmpty() -> "pasang"
         installed == accountId -> "sudah"; else -> "restart" }
 
-/** Endpoint debug tailnet-only (PC), opt-in tombol saja. */
-const val DEBUG_LOG_URL = "http://100.113.212.32:8096/muse-control-debug-log"
-fun debugLogSendAllowed(userTap: Boolean, lines: Int): Boolean =
-    userTap && lines > 0
+/** Kirim log debug: default mati, endpoint diisi user sendiri
+ *  (opt-in pengaturan), hanya https tanpa userinfo. */
+fun validDebugLogEndpoint(raw: String): Boolean = runCatching {
+    val u = java.net.URI(raw.trim())
+    u.scheme == "https" && !u.host.isNullOrBlank() && u.userInfo == null
+}.getOrDefault(false)
+fun debugLogSendAllowed(userTap: Boolean, lines: Int, endpoint: String = ""): Boolean =
+    userTap && lines > 0 && validDebugLogEndpoint(endpoint)

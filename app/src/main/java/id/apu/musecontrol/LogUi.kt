@@ -41,6 +41,8 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var debugEndpoint by remember { mutableStateOf(
+        context.getSharedPreferences("ui_list", 0).getString("debug_log_endpoint", "") ?: "") }
     val all = remember(version) { AppLog.read(context) }
     val shown = all.filter { logMatches(it, level, category, account, query, detail, AppLog.identitySalt(context)) }
     // Nama lokal saja; log/ekspor bawa hash identitas, bukan id mentah.
@@ -109,17 +111,19 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                 }.onFailure { message = "Gagal membagikan log" }
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Bagikan") }
             TextButton({ exporter.launch("muse-control-log.txt") }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Ekspor") }
-            // Sekali tap, opt-in: kirim log teredaksi ke endpoint
-            // tailnet-only PC (Tailscale harus nyala).
+            // Opt-in: endpoint diisi user sendiri di bawah, default
+            // kosong = tidak kirim ke mana pun.
             TextButton({
-                if (debugLogSendAllowed(true, shown.size)) {
-                    message = "Mengirim log debug…"
+                if (debugLogSendAllowed(true, shown.size, debugEndpoint)) {
+                    message = "Mengirim log…"
                     val payload = text(shown.takeLast(1000))
+                    val endpoint = debugEndpoint.trim()
                     Thread {
                         var conn: java.net.HttpURLConnection? = null
                         val ok = runCatching {
-                            val c = (java.net.URL(DEBUG_LOG_URL)
+                            val c = (java.net.URL(endpoint)
                                 .openConnection() as java.net.HttpURLConnection).also { conn = it }
+                            c.instanceFollowRedirects = false
                             c.requestMethod = "POST"; c.doOutput = true
                             c.connectTimeout = 8000; c.readTimeout = 8000
                             c.setRequestProperty("Content-Type", "text/plain")
@@ -128,13 +132,55 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                         }.getOrDefault(false)
                         runCatching { conn?.disconnect() }
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            message = if (ok) "Log debug terkirim via Tailscale"
-                                else "Gagal kirim (Tailscale nyala?), pakai Bagikan"
+                            message = if (ok) "Log terkirim ke endpoint kamu"
+                                else "Gagal kirim, pakai Bagikan"
                         }
                     }.start()
-                }
-            }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log debug") }
+                } else message = "Isi endpoint https kamu dulu di bawah"
+            }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log") }
+            TextButton({
+                // Tanpa token di app: buka form issue GitHub prefilled
+                // ringkasan teredaksi, log penuh disalin buat ditempel user.
+                runCatching {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("log", text(shown.takeLast(500))))
+                    val version = runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    }.getOrNull() ?: "?"
+                    val errors = shown.filter { it.level == "ERROR" || it.level == "WARN" }
+                        .takeLast(10).joinToString("\n") {
+                            "${it.time} ${it.level} [${it.tag}] ${redact(it.message)}" }
+                        .ifEmpty { "(tidak ada WARN/ERROR di filter ini)" }
+                    val body = "Versi: $version\nDevice: ${android.os.Build.MANUFACTURER} " +
+                        "${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})\n\n" +
+                        "Ringkasan error teredaksi:\n```\n$errors\n```\n\n" +
+                        "Log penuh sudah disalin ke clipboard, tempel di sini kalau perlu.\n" +
+                        "PERINGATAN: repo ini publik, jangan sertakan data pribadi, " +
+                        "email, password, cookie, atau token."
+                    val url = "https://github.com/apu-id/muse-control/issues/new?title=" +
+                        java.net.URLEncoder.encode("Laporan bug $version", "UTF-8") +
+                        "&body=" + java.net.URLEncoder.encode(body, "UTF-8")
+                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    message = "Log disalin, form GitHub dibuka. Repo publik: cek lagi sebelum kirim."
+                }.onFailure { message = "Gagal buka GitHub, pakai Bagikan" }
+            }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Laporkan ke GitHub") }
             TextButton({ confirm = true }, Modifier.heightIn(min = 48.dp)) { Text("Hapus") }
+        }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(debugEndpoint, { debugEndpoint = it },
+                Modifier.weight(1f).heightIn(min = 48.dp),
+                label = { Text("Endpoint kirim log (https, opsional)") },
+                placeholder = { Text("https://server-kamu/log") },
+                singleLine = true)
+            TextButton({
+                val v = debugEndpoint.trim()
+                if (v.isEmpty() || validDebugLogEndpoint(v)) {
+                    context.getSharedPreferences("ui_list", 0).edit()
+                        .putString("debug_log_endpoint", v).apply()
+                    message = if (v.isEmpty()) "Kirim log dimatikan" else "Endpoint disimpan"
+                } else message = "Endpoint harus https valid"
+            }, Modifier.heightIn(min = 48.dp)) { Text("Simpan") }
         }
         AnimatedVisibility(message.isNotEmpty()) {
             Card(shape = RoundedCornerShape(CardRadius),

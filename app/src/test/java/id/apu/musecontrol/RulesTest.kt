@@ -8,10 +8,13 @@ class RulesTest {
         assertEquals("pasang", dataSuffixDecision("", "a1"))
         assertEquals("sudah", dataSuffixDecision("a1", "a1"))
         assertEquals("restart", dataSuffixDecision("a1", "a2"))
-        assertTrue(debugLogSendAllowed(true, 10))
-        assertFalse(debugLogSendAllowed(false, 10))
-        assertFalse(debugLogSendAllowed(true, 0))
-        assertTrue(DEBUG_LOG_URL.startsWith("http://100."))
+        assertFalse(debugLogSendAllowed(true, 10))
+        assertTrue(debugLogSendAllowed(true, 10, "https://example.com/log"))
+        assertFalse(debugLogSendAllowed(false, 10, "https://example.com/log"))
+        assertFalse(debugLogSendAllowed(true, 0, "https://example.com/log"))
+        assertFalse(validDebugLogEndpoint("http://example.com/log"))
+        assertFalse(validDebugLogEndpoint(""))
+        assertFalse(validDebugLogEndpoint("https://user:pass@example.com/log"))
     }
     @Test fun quotaParser() {
         val en = parseQuotaText("Usage 42% used. Plan: Pro. Resets at Jan 5, 2026 09:00")!!
