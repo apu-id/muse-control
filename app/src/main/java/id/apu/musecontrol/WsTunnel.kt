@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -17,6 +18,7 @@ import javax.net.ssl.SSLSocketFactory
  * Fail-closed: any error throws, caller never falls back to direct.
  */
 object WsTunnel {
+    private val rng = SecureRandom()
     fun connect(p: ProxySpec, host: String, port: Int): Socket {
         val raw = Socket()
         try {
@@ -31,16 +33,31 @@ object WsTunnel {
                 }
                 ssl.startHandshake(); ssl
             } else raw
-            val key = Base64.encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) }, Base64.NO_WRAP)
+            val wsPath = p.path.ifEmpty { "/" }
+            require(wsPath.startsWith("/") && wsPath.none { it <= ' ' || it == '\u007f' }) { "ws path tidak valid" }
+            val keyBytes = ByteArray(16).also { rng.nextBytes(it) }
+            val key = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
             val q = if (p.pass.isEmpty()) "" else "?k=" + percentEncode(p.pass)
             val hostHdr = if (p.port == 443 || p.port == 80) p.host else "${p.host}:${p.port}"
             sock.getOutputStream().write(
-                ("GET ${p.path}$q HTTP/1.1\r\nHost: $hostHdr\r\nUpgrade: websocket\r\n" +
+                ("GET $wsPath$q HTTP/1.1\r\nHost: $hostHdr\r\nUpgrade: websocket\r\n" +
                     "Connection: Upgrade\r\nSec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\nUser-Agent: MuseControl\r\n\r\n").toByteArray())
             sock.getOutputStream().flush()
             val head = readHead(sock.getInputStream())
             val status = head.substringBefore("\r\n")
-            require(status.contains(" 101")) { "ws upgrade ditolak: " + status.split(" ").getOrNull(1) ?: "?" }
+            val code = status.split(" ").getOrNull(1)
+            require(code == "101") { "ws upgrade ditolak: " + (code ?: "?") }
+            val accept = head.lineSequence().drop(1)
+                .firstOrNull { it.startsWith("Sec-WebSocket-Accept:", ignoreCase = true) }
+                ?.substringAfter(":")?.trim().orEmpty()
+            val expectedAccept = Base64.encodeToString(
+                MessageDigest.getInstance("SHA-1")
+                    .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII)),
+                Base64.NO_WRAP
+            )
+            require(MessageDigest.isEqual(accept.toByteArray(Charsets.US_ASCII), expectedAccept.toByteArray(Charsets.US_ASCII))) {
+                "ws accept tidak cocok"
+            }
             val ws = WsSocket(sock)
             ws.sendFrame(1, (if (':' in host) "[$host]:$port" else "$host:$port").toByteArray())
             sock.soTimeout = 0
@@ -67,10 +84,11 @@ class WsSocket(private val inner: Socket) : Socket() {
     private val rawIn = inner.getInputStream()
     private val rawOut = inner.getOutputStream()
     private val writeLock = Any()
+    private val rng = SecureRandom()
     @Volatile private var closed = false
 
     fun sendFrame(op: Int, payload: ByteArray) {
-        val mask = ByteArray(4).also { SecureRandom().nextBytes(it) }
+        val mask = ByteArray(4).also { rng.nextBytes(it) }
         val head = ByteArrayOutputStream()
         head.write(0x80 or op)
         when {

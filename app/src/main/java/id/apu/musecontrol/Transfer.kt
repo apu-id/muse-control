@@ -56,13 +56,20 @@ object Transfer {
         val text = String(bytes).trim()
         if (text.startsWith("[")) { // format lama: array akun polos
             val arr = JSONArray(text)
-            return Parsed(List(arr.length()) { Account.from(arr.getJSONObject(it)) }, null)
+            return Parsed(
+                List(arr.length()) { Account.from(arr.getJSONObject(it)) }
+                    .filter { safeAccountKey(it.id) },
+                null
+            )
         }
         val root = JSONObject(text)
         require(root.optInt("format") == FORMAT) { "format ekspor tidak dikenal" }
         val arr = root.getJSONArray("accounts")
-        return Parsed(List(arr.length()) { Account.from(arr.getJSONObject(it)) },
-            root.optJSONObject("extras"))
+        return Parsed(
+            List(arr.length()) { Account.from(arr.getJSONObject(it)) }
+                .filter { safeAccountKey(it.id) },
+            root.optJSONObject("extras")
+        )
     }
 
     /**

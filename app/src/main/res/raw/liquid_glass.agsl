@@ -1,0 +1,54 @@
+// AGSL shader untuk efek Liquid Glass (Android 13 / API 33+).
+// Menghasilkan refraksi bergelombang halus, chromatic aberration tipis,
+// fresnel rim highlight di tepi, dan grain noise tipis.
+
+uniform shader content;
+uniform float2 size;
+uniform float time;
+uniform float intensity;
+uniform float2 touchPoint;
+
+float hash21(float2 p) {
+    p = fract(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+half4 main(float2 fragCoord) {
+    float2 safeSize = max(size, float2(1.0));
+    float2 uv = fragCoord / safeSize;
+
+    // Jarak dari pusat & titik sentuh untuk efek refraksi kaca cair
+    float2 centered = uv - float2(0.5);
+    float edgeDist = length(centered);
+    float2 fromTouch = uv - touchPoint;
+    float touchDist = length(fromTouch);
+    float ripple = sin(touchDist * 18.0 - time * 3.0) * exp(-touchDist * 3.5);
+
+    // Gelombang halus di tepi (mengurangi distorsi di tengah agar teks tetap tajam)
+    float edgeMask = smoothstep(0.18, 0.72, edgeDist);
+    float2 wave = float2(
+        sin(uv.y * 10.0 + time * 1.1),
+        cos(uv.x * 10.0 - time * 0.9)
+    ) * (1.8 * edgeMask * intensity);
+
+    float2 touchOffset = normalize(fromTouch + float2(0.0001)) * (ripple * 4.5 * intensity);
+    float2 refracted = fragCoord + wave + touchOffset;
+
+    // Chromatic aberration tipis (RGB channel offset kecil di tepi)
+    float2 ca = (centered * edgeMask) * (1.6 * intensity);
+    half r = content.eval(refracted + ca).r;
+    half g = content.eval(refracted).g;
+    half b = content.eval(refracted - ca).b;
+    half a = content.eval(refracted).a;
+
+    // Fresnel rim highlight (cahaya memantul tipis di pinggir)
+    float fresnel = pow(clamp(edgeDist * 1.45, 0.0, 1.0), 3.0) * 0.22 * intensity;
+    // Specular highlight lembut di sudut kiri-atas
+    float specular = exp(-length(uv - float2(0.18, 0.14)) * 3.2) * 0.14 * intensity;
+    // Noise sangat halus untuk tekstur kaca buram
+    float grain = (hash21(fragCoord + fract(time)) - 0.5) * 0.025;
+
+    half3 rgb = half3(r, g, b) + half3(fresnel + specular + grain);
+    return half4(clamp(rgb, half3(0.0), half3(1.0)), a);
+}

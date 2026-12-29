@@ -60,7 +60,7 @@ percaya. Ekspor terenkripsi passphrase; ekspor tidak memuat cookie/sesi
 login. Jangan pernah membagikan password, cookie, atau token ke siapa pun,
 termasuk di issue repo ini.
 
-## Keterbatasan jujur (v0.7.0.0.11-beta)
+## Keterbatasan jujur (v0.7.0.0.18-beta)
 
 - Halaman Muse, login, checkpoint, dan captcha di dalam WebView di luar
   kendali app; login bisa kena checkpoint seperti browser biasa.

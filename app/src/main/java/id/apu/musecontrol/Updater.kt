@@ -68,9 +68,13 @@ object Updater {
     /** Blocking; call from a background thread. Null = no release / no APK asset. */
     fun fetchLatest(): ReleaseInfo? {
         val conn = get(API)
-        if (conn.responseCode == 404) return null
-        require(conn.responseCode == 200) { "http ${conn.responseCode}" }
-        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val json = try {
+            if (conn.responseCode == 404) return null
+            require(conn.responseCode == 200) { "http ${conn.responseCode}" }
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            runCatching { conn.disconnect() }
+        }
         val tag = json.optString("tag_name")
         if (tag.isBlank()) return null
         val assets = json.optJSONArray("assets") ?: return null
@@ -105,8 +109,9 @@ object Updater {
         require(isNewerRelease(r.version, current)) {
             "downgrade-ditolak: rilis ${r.version} tidak lebih baru dari $current"
         }
+        val safeVersion = r.version.replace(Regex("[^A-Za-z0-9._+-]"), "_").ifBlank { "latest" }
         val dir = File(c.cacheDir, "updates").apply { mkdirs() }
-        val out = File(dir, "muse-control-${r.version}.apk")
+        val out = File(dir, "muse-control-$safeVersion.apk")
         val tmp = File(dir, "download.part")
         try {
             // Loop13 batal atomik: cek sebelum konek, tiap
@@ -126,47 +131,55 @@ object Updater {
                     require(false) { "dibatalkan-user" } }
                 return conn
             }
+            val shaUrl = requireNotNull(r.shaUrl) {
+                "sha256-tidak-tersedia: rilis tanpa file .sha256 ditolak"
+            }
             val conn = track(get(r.apkUrl))
-            require(conn.responseCode == 200) { "http ${conn.responseCode}" }
-            val total = if (r.apkSize > 0) r.apkSize else conn.contentLengthLong
             var done = 0L
-            conn.inputStream.use { input ->
-                tmp.outputStream().use { output ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        require(!cancelled()) { "dibatalkan-user" }
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n); done += n
-                        onProgress(if (total > 0) done.toFloat() / total else -1f)
+            try {
+                require(conn.responseCode == 200) { "http ${conn.responseCode}" }
+                val total = if (r.apkSize > 0) r.apkSize else conn.contentLengthLong
+                conn.inputStream.use { input ->
+                    tmp.outputStream().use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            require(!cancelled()) { "dibatalkan-user" }
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            output.write(buf, 0, n); done += n
+                            onProgress(if (total > 0) done.toFloat() / total else -1f)
+                        }
                     }
                 }
+            } finally {
+                runCatching { conn.disconnect() }
             }
             require(!cancelled()) { "dibatalkan-user" }
             if (r.apkSize > 0) require(done == r.apkSize) { "ukuran unduhan tidak cocok" }
-            if (r.shaUrl != null) {
-                require(!cancelled()) { "dibatalkan-user" }
-                val shaConn = track(get(r.shaUrl))
+            require(!cancelled()) { "dibatalkan-user" }
+            val shaConn = track(get(shaUrl))
+            val expected = try {
                 require(shaConn.responseCode == 200) {
                     "sha256-gagal-diambil: http ${shaConn.responseCode}, update berhenti"
                 }
-                val expected = parseSha256(
-                    shaConn.inputStream.bufferedReader().use { it.readText() })
-                require(expected != null) { "sha256-tidak-valid, update berhenti" }
-                val digest = MessageDigest.getInstance("SHA-256")
-                tmp.inputStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        // Loop15 batal tahap hash: cek tiap
-                        // potongan, bukan sesudah hash penuh.
-                        require(!cancelled()) { "dibatalkan-user" }
-                        val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
-                }
-                require(!cancelled()) { "dibatalkan-user" }
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                require(expected == actual) {
-                    "sha256-tidak-cocok: APK tidak sesuai rilis, update berhenti"
-                }
+                parseSha256(shaConn.inputStream.bufferedReader().use { it.readText() })
+            } finally {
+                runCatching { shaConn.disconnect() }
+            }
+            require(expected != null) { "sha256-tidak-valid, update berhenti" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            tmp.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    // Loop15 batal tahap hash: cek tiap
+                    // potongan, bukan sesudah hash penuh.
+                    require(!cancelled()) { "dibatalkan-user" }
+                    val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+            }
+            require(!cancelled()) { "dibatalkan-user" }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            require(expected == actual) {
+                "sha256-tidak-cocok: APK tidak sesuai rilis, update berhenti"
             }
             require(!cancelled()) { "dibatalkan-user" }
             if (out.exists()) out.delete()

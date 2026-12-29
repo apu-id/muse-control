@@ -213,6 +213,7 @@ class MainActivity : ComponentActivity() {
         // Cari ciut default (anti-scroll HP): buka via chip 🔍,
         // query tersimpan tetap tampil sebagai field.
         var searchOpen by rememberSaveable { mutableStateOf(savedUi.query.isNotEmpty()) }
+        var showSwitcher by remember { mutableStateOf(false) }
         var padat by rememberSaveable { mutableStateOf(UiPrefs.loadPadat(this@MainActivity)) }
         var filter by rememberSaveable { mutableStateOf(savedUi.filter) }
         val cookies = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1493,6 +1494,7 @@ class MainActivity : ComponentActivity() {
                             else shown.size)) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    McChip(text = "⇄ Akun", selected = false, onClick = { showSwitcher = true })
                     if (!searchOpen) McChip(text = "🔍", selected = query.isNotEmpty(), onClick = { searchOpen = true })
                     listOf("Semua", "Utama", "Farm", "Bebas").forEach { g ->
                         val n = if (g == "Semua") list.size else list.count { it.group == g }
@@ -1510,6 +1512,24 @@ class MainActivity : ComponentActivity() {
                         })
                     }
                     McChip(text = "Terakhir", selected = byRecent, onClick = { view.tick(); byRecent = !byRecent })
+                }
+                if (showSwitcher) {
+                    val recentFirst = list.sortedByDescending { Recent.at(this@MainActivity, it.id) }
+                    ProfileSwitcherSheet(
+                        items = recentFirst.mapIndexed { i, a ->
+                            ProfileSwitcherItem(
+                                id = a.id, label = a.label,
+                                status = statuses[a.id],
+                                exitLabel = events.lastOrNull { it[1] == a.id && it[2] == "exit" }?.get(3) ?: "",
+                                active = i == 0 && Recent.at(this@MainActivity, a.id) > 0)
+                        },
+                        onSelect = { item ->
+                            showSwitcher = false
+                            list.firstOrNull { it.id == item.id }?.let { a ->
+                                Recent.mark(this@MainActivity, a.id)
+                                Slots.open(this@MainActivity, a) }
+                        },
+                        onDismiss = { showSwitcher = false })
                 }
             }
 

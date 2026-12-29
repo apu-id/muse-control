@@ -55,6 +55,7 @@ class Store(context: Context) {
 
     fun openText(raw: String): String {
         val bytes = Base64.decode(raw, Base64.NO_WRAP)
+        require(bytes.size >= 28) { "ciphertext terlalu pendek" }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
         return String(c.doFinal(bytes, 12, bytes.size - 12))
@@ -101,10 +102,14 @@ class Store(context: Context) {
     }.isFailure
 
     fun save(list: List<Account>) {
-        // Jangan hilangkan data lama yang tidak terbaca: simpan salinannya dulu.
-        if (unreadable()) prefs.edit()
-            .putString("data_rusak_" + System.currentTimeMillis(), prefs.all["data"].toString())
-            .commit()
+        // Jangan hilangkan data lama yang tidak terbaca, tapi deduplikasi
+        // agar SharedPreferences tidak membengkak jika save() dipanggil berulang.
+        if (unreadable()) {
+            val rawCorrupt = prefs.all["data"]?.toString().orEmpty()
+            if (rawCorrupt.isNotEmpty() && prefs.getString("data_rusak_last", null) != rawCorrupt) {
+                prefs.edit().putString("data_rusak_last", rawCorrupt).commit()
+            }
+        }
         prefs.edit().putString("data", sealText(JSONArray(list.map { it.json() }).toString())).commit()
     }
 }

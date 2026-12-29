@@ -1787,13 +1787,30 @@ open class SlotActivity : Activity() {
             }
         }
 
+        private fun isDisallowedAvatarHost(rawHost: String): Boolean {
+            val h = rawHost.lowercase().removePrefix("[").removeSuffix("]")
+            if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true
+            if (h == "::1" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return true
+            val m = Regex("^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$").matchEntire(h)
+            if (m != null) {
+                val a = m.groupValues[1].toIntOrNull() ?: return true
+                val b = m.groupValues[2].toIntOrNull() ?: return true
+                if (a == 0 || a == 10 || a == 127) return true
+                if (a == 169 && b == 254) return true
+                if (a == 172 && b in 16..31) return true
+                if (a == 192 && b == 168) return true
+                if (a == 100 && b in 64..127) return true
+            }
+            return false
+        }
+
         @JavascriptInterface fun saveUrl(url: String) {
             runCatching {
                 if (!onMuseCached()) return
                 val uri = Uri.parse(url)
                 val host = uri.host?.lowercase() ?: return
-                // Hanya https publik; unduh lewat proxy akun, jangan pernah direct kalau akun berproxy.
-                if (uri.scheme != "https" || host == "localhost" || host.endsWith(".local")) {
+                // Hanya https publik; tolak loopback/IP privat; unduh lewat proxy akun.
+                if (uri.scheme != "https" || isDisallowedAvatarHost(host)) {
                     AppLog.add(applicationContext, "WARN", "avatar", accountId, "avatar gagal: url-ditolak")
                     return
                 }
@@ -1816,13 +1833,18 @@ open class SlotActivity : Activity() {
                             ?.let { mapOf("Cookie" to it) } ?: emptyMap()
                         val resp = if (account.type == "none") null
                             else forwarder!!.httpsOpen(url, hdrs, 15000)
-                        if (resp != null) require(resp.status in 200..299) {
-                            "HTTP ${resp.status}" }
-                        val stream = resp?.body ?: (URL(url).openConnection()
-                            as HttpURLConnection).apply {
-                            connectTimeout = 15000; readTimeout = 15000
-                            hdrs.forEach { (k, v) -> setRequestProperty(k, v) }
-                        }.inputStream
+                        var directConn: HttpURLConnection? = null
+                        val stream = if (resp != null) {
+                            require(resp.status in 200..299) { "HTTP ${resp.status}" }
+                            resp.body
+                        } else {
+                            val c = (URL(url).openConnection() as HttpURLConnection).also { directConn = it }
+                            c.instanceFollowRedirects = false
+                            c.connectTimeout = 15000; c.readTimeout = 15000
+                            hdrs.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                            require(c.responseCode in 200..299) { "HTTP ${c.responseCode}" }
+                            c.inputStream
+                        }
                         val bytes = try { stream.use { input ->
                             val buf = java.io.ByteArrayOutputStream()
                             val chunk = ByteArray(64 * 1024)
@@ -1832,7 +1854,10 @@ open class SlotActivity : Activity() {
                                     "avatar terlalu besar" }
                                 buf.write(chunk, 0, n) }
                             buf.toByteArray() } }
-                        finally { resp?.close() }
+                        finally {
+                            resp?.close()
+                            runCatching { directConn?.disconnect() }
+                        }
                         run {
                             // Loop8: hasil lama tidak menimpa akun baru.
                             if (!retryGatePermit("avatar", avatarKey,
@@ -1844,13 +1869,17 @@ open class SlotActivity : Activity() {
                                 Avatars.pendingStateOf(accountId))
                         }
                     }.getOrDefault(false)
-                    if (ok) { avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
-                        val state = Avatars.lastState(applicationContext, accountId)
-                        onAvatarStateChanged(avatarPendingPrevState, state)
-                        if (state != avatarPendingPrevState) AppLog.add(
-                            applicationContext, "INFO", "avatar", accountId,
-                            "avatar-state-$state") }
-                    AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
+                    handler.post {
+                        if (ok) {
+                            avatarTries = 0; avatarFailStreak = 0; avatarFailKey = ""
+                            val state = Avatars.lastState(applicationContext, accountId)
+                            onAvatarStateChanged(avatarPendingPrevState, state)
+                            if (state != avatarPendingPrevState) AppLog.add(
+                                applicationContext, "INFO", "avatar", accountId,
+                                "avatar-state-$state")
+                        }
+                        AppLog.add(applicationContext, if (ok) "DEBUG" else "WARN", "avatar", accountId, if (ok) "avatar tersimpan" else "avatar gagal: unduh")
+                    }
                 }
             }.onFailure {
                 AppLog.add(applicationContext, "WARN", "avatar", accountId,
@@ -3467,6 +3496,12 @@ open class SlotActivity : Activity() {
         @Suppress("DEPRECATION") w.settings.databaseEnabled = true
         w.settings.cacheMode = WebSettings.LOAD_DEFAULT
         w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        w.settings.allowFileAccess = false
+        w.settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        w.settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        w.settings.allowUniversalAccessFromFileURLs = false
         w.settings.mediaPlaybackRequiresUserGesture = false
         w.settings.setSupportZoom(true)
         w.settings.builtInZoomControls = true

@@ -123,8 +123,8 @@ val AppColors = darkColorScheme(
         onErrorContainer = safe.onErrorContainer)
 }
 object Space { val xs=4.dp; val sm=8.dp; val md=12.dp; val lg=16.dp; val xl=24.dp }
-val CardRadius = 18.dp
-val ButtonRadius = 12.dp
+val CardRadius = LiquidGlassTokens.CardCorner
+val ButtonRadius = LiquidGlassTokens.PillCorner
 
 @Composable fun QuotaBar(fraction: Float?, error: Boolean = false, height: androidx.compose.ui.unit.Dp = 8.dp) {
     // Statis: tidak animasi dari nol tiap kartu dibuka; null = track netral.
@@ -188,9 +188,9 @@ val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0x
         open: Boolean, onToggle: () -> Unit,
         content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(CardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = androidx.compose.foundation.BorderStroke(1.dp,
-            MaterialTheme.colorScheme.outlineVariant)) {
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f)),
+        border = androidx.compose.foundation.BorderStroke(LiquidGlassTokens.BorderWidth,
+            LiquidGlassTokens.luminousBorder())) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = Space.xs),
             verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(CardRadius)).clickable { onToggle() }
