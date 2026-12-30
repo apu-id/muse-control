@@ -1,0 +1,26 @@
+name: gitleaks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 19 * * 0"
+permissions:
+  contents: read
+concurrency:
+  group: gitleaks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gitleaks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # fetch-depth 0: scan riwayat penuh. Token checkout
+      # tidak disimpan; gitleaks cukup github.token bawaan
+      # (tanpa secret repo, tanpa GITLEAKS_LICENSE karena
+      # repo personal/public).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
