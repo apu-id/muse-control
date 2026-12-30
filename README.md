@@ -60,16 +60,17 @@ percaya. Ekspor terenkripsi passphrase; ekspor tidak memuat cookie/sesi
 login. Jangan pernah membagikan password, cookie, atau token ke siapa pun,
 termasuk di issue repo ini.
 
-## Keterbatasan jujur (v0.7.0.0.18-beta)
+## Keterbatasan jujur (v0.7.0.0.19-beta)
 
 - Halaman Muse, login, checkpoint, dan captcha di dalam WebView di luar
   kendali app; login bisa kena checkpoint seperti browser biasa.
 - Kuota hanya terbaca sesudah halaman Settings → Usage akun itu dibuka.
 - Status sesi dibaca dari halaman; tidak ada cek massal.
-- APK rilis sampai v0.7.0.0.11-beta ditandatangani **debug keystore**
-  dari GitHub Actions. Rilis berikutnya memakai keystore permanen
-  (lihat Signing rilis): karena signature berganti, APK baru tidak bisa
-  menimpa yang lama — ekspor dulu, uninstall sekali, lalu install baru.
+- APK rilis **masih ditandatangani debug keystore** dari GitHub
+  Actions selama secret keystore permanen belum diisi pemilik repo
+  (lihat Signing rilis). Nanti saat signature berganti ke permanen,
+  APK baru tidak bisa menimpa yang lama — ekspor dulu, uninstall
+  sekali, lalu install baru.
 - Auto-approve mati secara bawaan; pahami risikonya sebelum menyalakan.
 
 ## Proxy (opsional)
@@ -104,8 +105,12 @@ GitHub Release otomatis. Lokal: JDK 17 + Gradle 8.11.1,
 ### Signing rilis (keystore permanen)
 
 Workflow rilis menandatangani APK dengan keystore permanen dari GitHub
-Secrets dan **gagal** kalau secret-nya kosong. Build biasa (termasuk
-fork/PR) tanpa secret tetap jalan dengan debug keystore + warning.
+Secrets **kalau secret-nya sudah diisi**. Selama secret kosong,
+workflow rilis tetap jalan dengan **debug keystore + warning**
+(belum gagal/exit 1 — disengaja sampai keystore permanen siap).
+Build biasa (termasuk fork/PR) sama: debug keystore + warning.
+Tag rilis wajib sama persis dengan `versionName` (`v<versionName>`),
+kalau beda workflow rilis gagal sebelum build.
 
 Pemilik repo menyiapkan sekali:
 

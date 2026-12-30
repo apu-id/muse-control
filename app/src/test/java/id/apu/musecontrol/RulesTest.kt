@@ -18,6 +18,43 @@ class RulesTest {
         assertFalse(validDebugLogEndpoint(""))
         assertFalse(validDebugLogEndpoint("https://user:pass@example.com/log"))
     }
+    @Test fun swarm19Batch() {
+        // Endpoint/CONNECT privat + .local ditolak, publik 443 lolos.
+        for (bad in listOf("https://127.0.0.1/log", "https://10.0.0.5/log",
+                "https://192.168.1.1/log", "https://100.64.0.1/log",
+                "https://[::1]/log", "https://[fe80::1]/log",
+                "https://nas.local/log", "https://intranet/log",
+                "https://example.com:8443/log"))
+            assertFalse(bad, validDebugLogEndpoint(bad))
+        assertTrue(validDebugLogEndpoint("https://example.com/log"))
+        assertTrue(connectTargetAllowed("muse.ai", 443))
+        assertFalse(connectTargetAllowed("muse.ai", 80))
+        assertFalse(connectTargetAllowed("192.168.1.1", 443))
+        assertFalse(connectTargetAllowed("printer.local", 443))
+        assertTrue(plainWsAllowed("100.79.89.70"))
+        assertTrue(plainWsAllowed("nas.local"))
+        assertFalse(plainWsAllowed("jp.example.com"))
+        // Redaksi host/label/IPv6/path.
+        val r = redact("gagal jp.apu.web.id:443 [2001:db8::1] fe80::1 " +
+            "/data/user/0/id.apu/files/cookies_a https://x.example.com/p?k=abc")
+        for (leak in listOf("apu.web", "2001:db8", "fe80", "/data/user", "x.example"))
+            assertFalse("$leak di $r", r.contains(leak))
+        assertEquals("akun *** gagal ***",
+            redactKnownLabels("akun Regsi Wahyu gagal regsi wahyu",
+                listOf("Regsi Wahyu")))
+        // Updater allowlist + cap.
+        assertTrue(updaterUrlAllowed(
+            "https://api.github.com/repos/apu-id/muse-control/releases/latest"))
+        assertTrue(updaterUrlAllowed(
+            "https://release-assets.githubusercontent.com/x.apk"))
+        assertFalse(updaterUrlAllowed("https://evil.example.com/x.apk"))
+        assertFalse(updaterUrlAllowed("http://github.com/x.apk"))
+        assertTrue(UPDATER_MAX_APK_BYTES in 50_000_000..200_000_000)
+        // Initials nyata.
+        assertEquals("M1", accountInitials("MUSE-1"))
+        assertEquals("RW", accountInitials("Regsi Wahyu"))
+        assertEquals("MU", accountInitials("Muse"))
+    }
     @Test fun quotaParser() {
         val en = parseQuotaText("Usage 42% used. Plan: Pro. Resets at Jan 5, 2026 09:00")!!
         assertEquals(42, en.percentUsed); assertEquals(58, en.percentLeft)
@@ -233,14 +270,14 @@ class RulesTest {
 
     @Test fun kartuRingkasDanAvatarIdleWaking() {
         // Screenshot 0.7.0.0.5: persen kuota + jam kepotong ellipsis.
-        assertEquals("Jalur internet: JP Nishio · Kuota 81%",
+        assertEquals("Jalur JP Nishio · Kuota 81%",
             cardExitQuotaLine("JP / Nishio", "Hidup", "Kuota 81%"))
-        assertEquals("Jalur internet: JP Nishio · Kuota —",
+        assertEquals("Jalur JP Nishio · Kuota —",
             cardExitQuotaLine("JP / Nishio", "Hidup", "Kuota —"))
         // Offline: exit stale dilabeli terakhir, bukan kayak aktif.
-        assertEquals("Terakhir Jalur internet: JP Nishio · Kuota —",
+        assertEquals("Terakhir Jalur JP Nishio · Kuota —",
             cardExitQuotaLine("JP / Nishio", "Mati", "Kuota —"))
-        assertEquals("Jalur internet: langsung · Kuota —",
+        assertEquals("Jalur langsung · Kuota —",
             cardExitQuotaLine(null, "Mati", "Kuota —", noProxy = true))
         assertEquals("Video bisa", unlockCardLabel("bisa"))
         assertEquals(null, unlockCardLabel("perlu-login"))
@@ -1881,7 +1918,7 @@ class RulesTest {
         // Label kartu: jalur + terverifikasi kapan, Keluar beda
         // Belum dicek.
         assertTrue(cardExitQuotaLine("JP Tokyo", "Hidup", "Kuota 81%",
-            verifiedAt = "10:59").contains("terverifikasi 10:59"))
+            verifiedAt = "10:59").contains("10:59"))
         assertEquals("Keluar", statusLabel("Mati"))
         assertEquals("Belum dicek", statusLabel(null))
     }

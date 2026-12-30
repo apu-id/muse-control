@@ -47,6 +47,22 @@ fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it) }
 
+/** Allowlist host updater: API + asset rilis GitHub saja.
+ *  Redirect ke host lain ditolak, bukan diikuti diam-diam. */
+fun updaterUrlAllowed(raw: String): Boolean = runCatching {
+    val u = java.net.URI(raw.trim())
+    u.scheme == "https" && u.userInfo == null &&
+        (u.port == -1 || u.port == 443) &&
+        u.host?.lowercase() in setOf(
+            "api.github.com", "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com")
+}.getOrDefault(false)
+
+const val UPDATER_MAX_JSON_BYTES = 1_048_576L
+const val UPDATER_MAX_SHA_BYTES = 4_096L
+const val UPDATER_MAX_APK_BYTES = 104_857_600L
+
 object Updater {
     private const val API = "https://api.github.com/repos/apu-id/muse-control/releases/latest"
 
@@ -55,14 +71,40 @@ object Updater {
             .getOrDefault("0")
 
     private fun get(url: String): HttpURLConnection {
-        require(url.startsWith("https://")) { "url" }
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
-        conn.setRequestProperty("User-Agent", "MuseControl")
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
-        return conn
+        require(updaterUrlAllowed(url)) { "url updater di luar allowlist GitHub" }
+        var current = url
+        repeat(6) { hop ->
+            val conn = URL(current).openConnection() as HttpURLConnection
+            // Redirect manual: tiap hop divalidasi allowlist lagi.
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            conn.setRequestProperty("User-Agent", "MuseControl")
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            val code = conn.responseCode
+            if (code !in 300..399) return conn
+            val loc = conn.getHeaderField("Location")
+            runCatching { conn.disconnect() }
+            require(!loc.isNullOrBlank() && hop < 5) { "redirect updater tidak valid" }
+            current = URL(URL(current), loc).toString()
+            require(updaterUrlAllowed(current)) {
+                "redirect updater ke host di luar allowlist ditolak" }
+        }
+        error("redirect updater kebanyakan")
+    }
+
+    private fun readCapped(conn: HttpURLConnection, cap: Long): String {
+        require(conn.contentLengthLong <= cap) { "respons updater kebesaran" }
+        val out = java.io.ByteArrayOutputStream()
+        conn.inputStream.use { input ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = input.read(buf); if (n < 0) break
+                require(out.size() + n <= cap) { "respons updater kebesaran" }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     /** Blocking; call from a background thread. Null = no release / no APK asset. */
@@ -71,7 +113,7 @@ object Updater {
         val json = try {
             if (conn.responseCode == 404) return null
             require(conn.responseCode == 200) { "http ${conn.responseCode}" }
-            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            JSONObject(readCapped(conn, UPDATER_MAX_JSON_BYTES))
         } finally {
             runCatching { conn.disconnect() }
         }
@@ -87,6 +129,11 @@ object Updater {
             if (name.endsWith(".sha256", true)) sha = a.optString("browser_download_url")
         }
         val a = apk ?: return null
+        require(updaterUrlAllowed(a.optString("browser_download_url")) &&
+            (sha == null || updaterUrlAllowed(sha))) {
+            "asset rilis di luar allowlist GitHub" }
+        require(a.optLong("size") in 1..UPDATER_MAX_APK_BYTES) {
+            "ukuran APK rilis tidak masuk akal" }
         return ReleaseInfo(
             version = tag.removePrefix("v"),
             notes = json.optString("body").trim(),
@@ -106,6 +153,11 @@ object Updater {
                  cancelled: () -> Boolean = { false },
                  registerCancel: ((() -> Unit) -> Unit) = {}): File {
         val current = currentVersion(c)
+        require(updaterUrlAllowed(r.apkUrl) &&
+            (r.shaUrl == null || updaterUrlAllowed(r.shaUrl))) {
+            "url updater di luar allowlist GitHub" }
+        require(r.apkSize in 0..UPDATER_MAX_APK_BYTES) {
+            "ukuran APK rilis kebesaran" }
         require(isNewerRelease(r.version, current)) {
             "downgrade-ditolak: rilis ${r.version} tidak lebih baru dari $current"
         }
@@ -138,6 +190,8 @@ object Updater {
             var done = 0L
             try {
                 require(conn.responseCode == 200) { "http ${conn.responseCode}" }
+                require(conn.contentLengthLong <= UPDATER_MAX_APK_BYTES) {
+                    "APK unduhan kebesaran" }
                 val total = if (r.apkSize > 0) r.apkSize else conn.contentLengthLong
                 conn.inputStream.use { input ->
                     tmp.outputStream().use { output ->
@@ -146,7 +200,10 @@ object Updater {
                             require(!cancelled()) { "dibatalkan-user" }
                             val n = input.read(buf)
                             if (n < 0) break
-                            output.write(buf, 0, n); done += n
+                            done += n
+                            require(done <= UPDATER_MAX_APK_BYTES) {
+                                "APK unduhan kebesaran" }
+                            output.write(buf, 0, n)
                             onProgress(if (total > 0) done.toFloat() / total else -1f)
                         }
                     }
@@ -162,7 +219,7 @@ object Updater {
                 require(shaConn.responseCode == 200) {
                     "sha256-gagal-diambil: http ${shaConn.responseCode}, update berhenti"
                 }
-                parseSha256(shaConn.inputStream.bufferedReader().use { it.readText() })
+                parseSha256(readCapped(shaConn, UPDATER_MAX_SHA_BYTES))
             } finally {
                 runCatching { shaConn.disconnect() }
             }

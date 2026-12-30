@@ -52,9 +52,10 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
         AppLog.identityKey(context, it.id) to it.label) }.toMap()
     // Exported text uses short ids, because labels may contain e-mail addresses.
     // Ekspor/salin/bagikan: redaksi ulang sebagai lapis kedua.
-    fun text(lines: List<LogLine>) = lines.joinToString("\n") {
-        "${it.time} ${it.level} [${it.tag}] ${logAccountDisplay(it.account)} ${redact(it.message)}"
-    }
+    fun text(lines: List<LogLine>) = redactKnownLabels(
+        lines.joinToString("\n") {
+            "${it.time} ${it.level} [${it.tag}] ${logAccountDisplay(it.account)} ${redact(it.message)}"
+        }, accounts.map { it.label })
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) message = runCatching {
             context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text(shown).toByteArray()) }
@@ -146,7 +147,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
             // Konfirmasi dulu: log masuk issue GitHub publik.
             TextButton({
                 if (debugLogSendAllowed(true, shown.size, debugEndpoint)) confirmSendLog = true
-                else message = "Endpoint kosong, pakai Ekspor"
+                else message = "Endpoint kosong/privat/tidak valid, pakai Ekspor"
             }, Modifier.heightIn(min = 48.dp), enabled = shown.isNotEmpty()) { Text("Kirim log") }
             TextButton({
                 // Tanpa token di app: buka form issue GitHub prefilled
@@ -160,6 +161,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                     val errors = shown.filter { it.level == "ERROR" || it.level == "WARN" }
                         .takeLast(10).joinToString("\n") {
                             "${it.time} ${it.level} [${it.tag}] ${redact(it.message)}" }
+                        .let { redactKnownLabels(it, accounts.map { a -> a.label }) }
                         .ifEmpty { "(tidak ada WARN/ERROR di filter ini)" }
                     val body = "Versi: $version\nDevice: ${android.os.Build.MANUFACTURER} " +
                         "${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})\n\n" +
@@ -189,7 +191,7 @@ fun LogPanel(accounts: List<Account>, start: String, onClose: () -> Unit) {
                     context.getSharedPreferences("ui_list", 0).edit()
                         .putString("debug_log_endpoint", v).apply()
                     message = if (v.isEmpty()) "Kirim log dimatikan" else "Endpoint disimpan"
-                } else message = "Endpoint harus https valid"
+                } else message = "Endpoint harus https publik valid (bukan privat/.local)"
             }, Modifier.heightIn(min = 48.dp)) { Text("Simpan") }
         }
         AnimatedVisibility(message.isNotEmpty()) {

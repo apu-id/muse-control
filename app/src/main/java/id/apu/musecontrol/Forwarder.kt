@@ -12,6 +12,10 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.concurrent.thread
 
+const val FORWARDER_MAX_HANDLES = 64
+const val FORWARDER_HEAD_TIMEOUT_MS = 10_000
+const val FORWARDER_PIPE_IDLE_TIMEOUT_MS = 300_000
+
 /** Loopback CONNECT proxy that only ever dials the upstream proxy (fail-closed). */
 class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch: (Int) -> Unit = {}) {
     private val proxies = listOfNotNull(ProxySpec(a.type, a.host, a.port, a.user, a.pass, a.path),
@@ -24,6 +28,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
      *  socket hidup tidak diputus; resume eksplisit membuka lagi. */
     @Volatile var backgroundPaused = false
     private val sockets = java.util.Collections.synchronizedSet(mutableSetOf<Socket>())
+    private val activeHandles = java.util.concurrent.atomic.AtomicInteger(0)
     /** Kredensial acak per instance: app lain di HP yang menemukan
      *  port loopback ini tidak bisa memakai exit akun ini.
      *  Tidak disimpan persisten, tidak masuk log. */
@@ -57,6 +62,8 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
         require(u.protocol == "https") { "hanya https" }
         val host = u.host
         val port = if (u.port > 0) u.port else 443
+        require(connectTargetAllowed(host, port)) {
+            "target https privat/port bukan 443 ditolak" }
         val raw = failover.run({ n -> probe(proxies[n]) },
             { n -> dial(proxies[n], host, port) })
         sockets.add(raw)
@@ -150,8 +157,18 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
 
     private fun handle(client: Socket) {
         var up: Socket? = null
+        // Cap konkuren: app lain/WebView nakal tidak bisa
+        // menghabiskan thread+socket slot ini.
+        if (activeHandles.incrementAndGet() > FORWARDER_MAX_HANDLES) {
+            activeHandles.decrementAndGet()
+            runCatching { client.getOutputStream().write(
+                "HTTP/1.1 503 Too Many Connections\r\n\r\n".toByteArray()) }
+            runCatching { client.close() }
+            return
+        }
         sockets.add(client)
         try {
+            client.soTimeout = FORWARDER_HEAD_TIMEOUT_MS
             require(!blocked)
             require(backgroundDialAllowed(!backgroundPaused, false, false)) {
                 "background: dial ditahan sampai resume" }
@@ -173,11 +190,16 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             require(head[0] == "CONNECT")
             val host = head[1].substringBeforeLast(":").removePrefix("[").removeSuffix("]")
             val port = head[1].substringAfterLast(":").toInt()
+            require(connectTargetAllowed(host, port)) {
+                "CONNECT privat/port bukan 443 ditolak" }
             val s = failover.run(
                 { n -> probe(proxies[n]) },
                 { n -> dial(proxies[n], host, port) }).also { up = it; sockets.add(it) }
             require(!blocked)
-            s.soTimeout = 0
+            // Idle timeout pipa: koneksi gantung tidak hidup
+            // selamanya; trafik/ping normal tidak kena.
+            s.soTimeout = FORWARDER_PIPE_IDLE_TIMEOUT_MS
+            client.soTimeout = FORWARDER_PIPE_IDLE_TIMEOUT_MS
             client.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".toByteArray())
             thread(isDaemon = true) { pipe(s, client) }
             pipe(client, s)
@@ -188,6 +210,7 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             runCatching { client.close() }
             runCatching { up?.close() }
         } finally {
+            activeHandles.decrementAndGet()
             sockets.remove(client)
             up?.let { sockets.remove(it) }
         }

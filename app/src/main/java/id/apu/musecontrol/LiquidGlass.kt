@@ -16,6 +16,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,7 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -78,8 +79,8 @@ import androidx.compose.ui.text.style.TextOverflow
  * tetap aman di tema terang/gelap maupun dynamic color Material You.
  */
 object LiquidGlassTokens {
-    val CardCorner: Dp = 24.dp
-    val HeroCorner: Dp = 32.dp
+    val CardCorner: Dp = 16.dp
+    val HeroCorner: Dp = 20.dp
     val PillCorner: Dp = 999.dp
     val BorderWidth: Dp = 1.dp
     val MinTouchTarget: Dp = 48.dp
@@ -173,42 +174,15 @@ fun Modifier.liquidGlass(
     shaderTime: Float = 0f,
     touchPoint: Offset = Offset(0.5f, 0.5f)
 ): Modifier {
-    val density = LocalDensity.current
-    val blurPx = with(density) { blurRadius.toPx() }
     val specular = LiquidGlassTokens.specularHighlight(glowIntensity)
 
-    val effectModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shaderIntensity > 0f) {
-        val shader = rememberLiquidShader()
-        if (shader != null) {
-            Modifier.graphicsLayer {
-                shader.setFloatUniform("size", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                shader.setFloatUniform("time", shaderTime)
-                shader.setFloatUniform("intensity", shaderIntensity)
-                shader.setFloatUniform("touchPoint", touchPoint.x, touchPoint.y)
-                val agsl = RenderEffect.createRuntimeShaderEffect(shader, "content")
-                renderEffect = if (blurPx > 0.5f) {
-                    val blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                    RenderEffect.createChainEffect(agsl, blur).asComposeRenderEffect()
-                } else {
-                    agsl.asComposeRenderEffect()
-                }
-            }
-        } else Modifier
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
-        Modifier.graphicsLayer {
-            renderEffect = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                .asComposeRenderEffect()
-        }
-    } else {
-        Modifier
-    }
-
+    // Blur/shader TIDAK diterapkan ke modifier konten: teks di
+    // dalamnya ikut buram. Efek hanya fill+specular di belakang
+    // konten (drawBehind), teks selalu tajam di atasnya.
     return this
         .clip(shape)
-        .then(effectModifier)
-        .background(fillBrush, shape)
-        .drawWithContent {
-            drawContent()
+        .drawBehind {
+            drawRect(brush = fillBrush)
             drawRect(brush = specular)
         }
         .border(BorderStroke(LiquidGlassTokens.BorderWidth, borderGradient), shape)
@@ -585,7 +559,7 @@ fun ProfileSwitcherSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = item.label.trim().take(1).uppercase().ifEmpty { "?" },
+                                text = accountInitials(item.label),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (item.active) scheme.primary else scheme.onSurfaceVariant
                             )

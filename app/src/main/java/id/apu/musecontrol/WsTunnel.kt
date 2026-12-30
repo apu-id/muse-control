@@ -20,6 +20,11 @@ import javax.net.ssl.SSLSocketFactory
 object WsTunnel {
     private val rng = SecureRandom()
     fun connect(p: ProxySpec, host: String, port: Int): Socket {
+        // ws polos ke publik = token+isi bocor tanpa TLS.
+        require(p.type != "ws" || plainWsAllowed(p.host)) {
+            "ws polos ke host publik ditolak, pakai wss" }
+        require(connectTargetAllowed(host, port) || port == 80 && host == "ipinfo.io") {
+            "target tunnel privat/port tidak diizinkan ditolak" }
         val raw = Socket()
         try {
             raw.connect(InetSocketAddress(p.host, p.port), 8000)

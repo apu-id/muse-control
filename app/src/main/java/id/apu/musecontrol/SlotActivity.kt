@@ -3700,7 +3700,9 @@ open class SlotActivity : Activity() {
                 exitGateGeneration++
                 AppLog.add(applicationContext, "WARN", "slot", accountId,
                     "HW accel ${hwAccelMode(rendererCrashes)} (crash renderer $rendererCrashes), tidak dimatikan global")
-                captureDraft(view)
+                // Renderer mati: JANGAN captureDraft/saveWebState
+                // dari view ini, state bagus terakhir (pause/
+                // pageFinished) yang dipakai buat pulih.
                 AppLog.add(applicationContext, "ERROR", "slot", accountId,
                     "renderer WebView mati akun $accountLabel " +
                     "(sebab putus: ${if (detail.didCrash()) "renderer-crash" else "renderer-dibunuh-sistem"}), " +
@@ -3722,7 +3724,6 @@ open class SlotActivity : Activity() {
                     return true
                 }
                 handler.post {
-                    runCatching { saveWebState(view) }
                     webWrap?.let { root.removeView(it) }
                     webWrap = null; loadingOverlay = null; loadingText = null; loadingActions = null
                     runCatching { view.destroy() }; web = null
@@ -3762,6 +3763,10 @@ open class SlotActivity : Activity() {
                     handler.removeCallbacks(avatarRetry)
                     handler.removeCallbacks(unlockPoll)
                     stopBusyWatch(false)
+                    // Overlay loading + halaman sesi lama turun:
+                    // jangan tampil berkedip di belakang status.
+                    hideLoading(); hideDisconnect()
+                    webWrap?.visibility = android.view.View.GONE
                     status.text = "$accountLabel | Logout, buka lagi dari daftar"
                     status.contentDescription = status.text
                     return
@@ -3833,38 +3838,80 @@ open class SlotActivity : Activity() {
                     "preconnect muse.ai lewat proxy ok")
             }
         } }
-        applyCookies(a.id)
-        lastHost = Uri.parse(HOME).host?.lowercase() ?: ""
-        // Renderer/proses mati sebelumnya: pulihkan state+scroll+URL akun
-        // ini dari simpanan; gagal = HOME. Alasan load selalu dilog.
-        val hadState = File(filesDir, "webstate_${a.id}").exists()
-        val restored = restoreWebState(w)
-        AppLog.add(this, "INFO", "halaman", a.id,
-            "refresh-alasan: " + if (restored) "pulihkan-state"
-            else if (hadState) "proses-mati-pulih-gagal-cold" else "cold-pertama" +
-            " routing=" + routingKey(a.id, a.type, a.host, a.port)
-                .substringBefore("|") + " exit-sendiri")
-        if (!restored) w.loadUrl(HOME)
-        handler.removeCallbacks(approve)
-        handler.postDelayed(approve, 5000)
-        handler.removeCallbacks(watch)
-        handler.postDelayed(watch, 6000)
-        handler.removeCallbacks(health)
-        if (a.strict || unlockPhase != 0) handler.postDelayed(health, 30000)
+        // Load/restore menunggu cookie impor benar-benar
+        // terpasang (callback setCookie), bukan balapan loadUrl.
+        applyCookies(a.id) {
+            if (isDestroyed || web !== w) return@applyCookies
+            lastHost = Uri.parse(HOME).host?.lowercase() ?: ""
+            // Renderer/proses mati sebelumnya: pulihkan state+scroll+URL akun
+            // ini dari simpanan; gagal = HOME. Alasan load selalu dilog.
+            val hadState = File(filesDir, "webstate_${a.id}").exists()
+            val restored = restoreWebState(w)
+            AppLog.add(this, "INFO", "halaman", a.id,
+                "refresh-alasan: " + if (restored) "pulihkan-state"
+                else if (hadState) "proses-mati-pulih-gagal-cold" else "cold-pertama" +
+                " routing=" + routingKey(a.id, a.type, a.host, a.port)
+                    .substringBefore("|") + " exit-sendiri")
+            if (!restored) w.loadUrl(HOME)
+            handler.removeCallbacks(approve)
+            handler.postDelayed(approve, 5000)
+            handler.removeCallbacks(watch)
+            handler.postDelayed(watch, 6000)
+            handler.removeCallbacks(health)
+            if (a.strict || unlockPhase != 0) handler.postDelayed(health, 30000)
+        }
     }
 
-    private fun applyCookies(id: String) {
+    private fun applyCookies(id: String, done: () -> Unit) {
         val f = File(filesDir, "cookies_$id")
-        if (!f.exists()) return
-        val result = runCatching {
+        if (!f.exists()) { done(); return }
+        val parsed = runCatching {
             val arr = org.json.JSONArray(Store(this).openText(f.readText()))
-            val cm = CookieManager.getInstance()
-            repeat(arr.length()) { val c = arr.getJSONArray(it); cm.setCookie(c.getString(0), c.getString(1)) }
+            List(arr.length()) { val c = arr.getJSONArray(it)
+                c.getString(0) to c.getString(1) }
+        }.getOrNull()
+        if (parsed == null) {
+            // File TIDAK dihapus saat gagal: impor bisa dicoba
+            // lagi buka berikutnya, bukan hilang diam-diam.
+            Events.add(this, id, "cookie",
+                "Gagal menerapkan cookie, file impor disimpan buat coba lagi")
+            done(); return
+        }
+        if (parsed.isEmpty()) {
+            f.delete(); Events.add(this, id, "cookie", "0 cookie diterapkan")
+            done(); return
+        }
+        val cm = CookieManager.getInstance()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(parsed.size)
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun finish() {
+            if (!finished.compareAndSet(false, true)) return
             cm.flush()
-            "${arr.length()} cookie diterapkan"
-        }.getOrDefault("Gagal menerapkan cookie")
-        f.delete()
-        Events.add(this, id, "cookie", result)
+            if (failed.get()) {
+                Events.add(this, id, "cookie",
+                    "Sebagian cookie gagal diterapkan, file impor disimpan buat coba lagi")
+            } else {
+                // Hapus hanya sesudah semua callback sukses.
+                f.delete()
+                Events.add(this, id, "cookie",
+                    "${parsed.size} cookie diterapkan")
+            }
+            handler.post { done() }
+        }
+        // Callback cookie macet tidak boleh menggantung load.
+        handler.postDelayed({ if (remaining.get() > 0) failed.set(true); finish() }, 3_000)
+        parsed.forEach { (url, value) ->
+            runCatching {
+                cm.setCookie(url, value) { ok ->
+                    if (ok != true) failed.set(true)
+                    if (remaining.decrementAndGet() == 0) finish()
+                }
+            }.onFailure {
+                failed.set(true)
+                if (remaining.decrementAndGet() == 0) finish()
+            }
+        }
     }
 
     /** Status+exit terakhir akun ini buat skeleton timeout. */
@@ -3942,6 +3989,22 @@ open class SlotActivity : Activity() {
             }
         }
     }
+    /** Tulis file tmp sefolder lalu rename atomik; gagal =
+     *  file lama utuh, tmp dibersihkan. */
+    private fun writeAtomic(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile,
+            target.name + ".tmp-" + android.os.Process.myPid())
+        try {
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(target)) {
+                // Rename lintas state aneh: salin lalu hapus tmp,
+                // tetap jangan timpa sebagian dari stream.
+                target.writeBytes(tmp.readBytes()); tmp.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tmp.delete() }; throw e
+        }
+    }
     /** Simpan state/scroll/URL per akun (file di data app, tanpa isi
      *  halaman/cookie): renderer mati tidak mulai dari nol. */
     private fun saveWebState(w: WebView) {
@@ -3957,13 +4020,16 @@ open class SlotActivity : Activity() {
                 bundle.writeToParcel(this, 0)
                 out.write(marshall()); recycle()
             }
-            File(filesDir, "webstate_$accountId").writeBytes(out.toByteArray())
+            // Tulis tmp + rename: proses mati di tengah tulis
+            // tidak meninggalkan webstate/webpos setengah.
+            writeAtomic(File(filesDir, "webstate_$accountId"),
+                out.toByteArray())
             // Loop9 webpos terikat akun+chat (url tanpa query).
-            File(filesDir, "webpos_$accountId").writeText(
+            writeAtomic(File(filesDir, "webpos_$accountId"),
                 listOf(w.url ?: "", w.scrollX, w.scrollY,
                     accountId,
                     (w.url ?: "").substringBefore('?'))
-                    .joinToString("\n"))
+                    .joinToString("\n").toByteArray())
         }
         // Loop10 snapshot jangkar semantik sekali saat simpan
         // (pause/destroy), tanpa polling: peran+hash nama saja,
@@ -3981,11 +4047,11 @@ open class SlotActivity : Activity() {
             if (parts.size == 2 && parts[0].isNotBlank() &&
                     parts[1].isNotBlank() &&
                     anchorAccount == accountId)
-                runCatching { File(filesDir,
-                    "webanchor_$accountId").writeText(listOf(
+                runCatching { writeAtomic(File(filesDir,
+                    "webanchor_$accountId"), listOf(
                     anchorAccount, anchorChat, anchorGen.toString(),
                     parts[0].take(40), parts[1].take(20))
-                    .joinToString("\n")) }
+                    .joinToString("\n").toByteArray()) }
         } }
     }
     /** Loop10 pulihkan jangkar semantik akun+chat+generasi sama
@@ -4093,6 +4159,49 @@ open class SlotActivity : Activity() {
         prevAccountId = intent.getStringExtra("prevAccountId") ?: prevAccountId
         prevAccountLabel = intent.getStringExtra("prevAccountLabel")
             ?: prevAccountLabel
+        // Exit dibaca ulang dari store+mode bersama: ganti proxy/
+        // exit bersama saat slot hidup tidak boleh diam-diam
+        // lanjut lewat exit lama.
+        val storedNow = runCatching {
+            Store(this).load().firstOrNull { it.id == accountId }
+        }.getOrNull()
+        if (storedNow != null) {
+            val effectiveNow = SharedExit.effective(this, storedNow)
+            if (exitConfigKey(effectiveNow) != exitConfigKey(account)) {
+                AppLog.add(this, "WARN", "proxy", accountId,
+                    "konfigurasi exit berubah, slot disambung ulang fail-closed")
+                web?.let { captureDraft(it); saveWebState(it); it.stopLoading() }
+                CookieManager.getInstance().flush()
+                forwarder?.close(); forwarder = null
+                webWrap?.let { root.removeView(it) }
+                webWrap = null; loadingOverlay = null
+                loadingText = null; loadingActions = null
+                runCatching { web?.destroy() }; web = null
+                account = effectiveNow; accountLabel = effectiveNow.label
+                setTaskTitle(accountLabel)
+                exitGateGeneration++; lastExit = null
+                if (effectiveNow.type == "none") {
+                    if (effectiveNow.strict)
+                        blockExit("akun ini belum punya jalur internet khusus")
+                    else load(effectiveNow)
+                } else connect(effectiveNow)
+                openStartedAt = System.currentTimeMillis()
+                return
+            }
+            // Label saja berubah: ikut tanpa reload.
+            if (effectiveNow.label != accountLabel) {
+                account = effectiveNow; accountLabel = effectiveNow.label
+                setTaskTitle(accountLabel)
+            }
+        }
+        // Buka lagi sesudah logout: halaman disembunyikan tadi,
+        // tampilkan lagi + muat HOME (sesi baru login dari sini).
+        if (web != null && webWrap?.visibility == android.view.View.GONE) {
+            webWrap?.visibility = android.view.View.VISIBLE
+            if (!gateHeld("load")) web?.loadUrl(HOME)
+            handler.removeCallbacks(watch); handler.postDelayed(watch, 3000)
+            handler.removeCallbacks(approve); handler.postDelayed(approve, 5000)
+        }
         // Keluar-masuk slot/pindah akun: WebView cache hidup = tampil apa
         // adanya, JANGAN reload/connect/cek proxy ulang.
         val kind = slotOpenKind(true, web != null, web?.url)

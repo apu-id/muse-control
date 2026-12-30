@@ -9,6 +9,15 @@ import java.time.format.DateTimeFormatter
 /** Safety net only: callers must pass fixed messages, never URLs, exception messages or user data. */
 fun redact(text: String): String = text
     .replace(Regex("\\s+"), " ")
+    // URL utuh (host+path+query bisa bawa token/label): samarkan semua.
+    .replace(Regex("(?i)\\b[a-z][a-z0-9+.-]*://[^\\s]+"), "***")
+    // IPv6 bracket + bare (termasuk ::ffff:a.b.c.d, fe80::1%wlan0).
+    .replace(Regex("\\[[0-9a-fA-F:]+(?:%[A-Za-z0-9_.-]+)?\\](?::\\d+)?"), "***")
+    .replace(Regex("(?i)\\b(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:%[a-z0-9_.-]+)?\\b"), "***")
+    // Path absolut filesystem Android/Linux.
+    .replace(Regex("(?:/(?:data|storage|sdcard|home|Users|var|etc|proc|sys|mnt|media|tmp|root|opt|usr)/[^\\s:]+)"), "/***")
+    // Hostname publik/privat telanjang (proxy host, .local, tailnet).
+    .replace(Regex("(?i)\\b(?:[a-z0-9-]+\\.)+(?:com|net|org|io|ai|id|dev|app|co|me|info|xyz|site|online|cloud|local|lan|home|internal|ts\\.net)(?::\\d+)?(?:/[^\\s]*)?"), "***")
     // Email, JWT, Bearer/Basic, header cookie/authorization utuh.
     .replace(Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"), "***@***")
     .replace(Regex("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"), "***")
@@ -22,6 +31,17 @@ fun redact(text: String): String = text
     .replace(Regex("\\b\\d{6,8}\\b"), "***")
     // IP pribadi/publik tidak masuk log detail.
     .replace(Regex("\\b\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?\\b"), "***")
+
+/** Label akun dikenal disamarkan di ekspor/kirim/salin: label bisa
+ *  nama/email orang, log publik tidak boleh membawanya. Terpanjang
+ *  dulu biar label mirip tidak sisa sebagian. */
+fun redactKnownLabels(text: String, labels: Collection<String>): String {
+    var out = text
+    for (label in labels.map { it.trim() }.filter { it.length >= 2 }
+            .distinct().sortedByDescending { it.length })
+        out = out.replace(label, "***", ignoreCase = true)
+    return out
+}
 
 data class LogLine(val time: String, val level: String, val tag: String, val account: String, val message: String)
 
@@ -100,5 +120,23 @@ object AppLog {
                         stored != identityKey(c, account)
                 }.joinToString("") { it + "\n" })
         }
+    }
+
+    /** Ekspor log teredaksi ke file yang bisa diambil Muse sendiri:
+     *  externalFilesDir (kebaca root SSH HP: Android/data/<pkg>/files/)
+     *  + /sdcard/Computer (folder share Tinydroid) kalau ada.
+     *  Isi sama seperti ekspor LogPanel: hash identitas, label
+     *  dikenal disamarkan, redact lapis kedua. Tanpa token/cookie. */
+    fun exportRedacted(c: Context, labels: Collection<String>): List<File> {
+        val text = redactKnownLabels(read(c).joinToString("\n") {
+            "${it.time} ${it.level} [${it.tag}] ${logAccountDisplay(it.account)} ${redact(it.message)}"
+        }, labels)
+        val targets = mutableListOf<File>()
+        c.getExternalFilesDir(null)?.let { targets += File(it, "muse-control-log.txt") }
+        File("/sdcard/Computer").takeIf { it.isDirectory }
+            ?.let { targets += File(it, "muse-control-log.txt") }
+        return targets.filter { runCatching {
+            it.parentFile?.mkdirs(); it.writeText(text); true
+        }.getOrDefault(false) }
     }
 }

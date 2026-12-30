@@ -220,17 +220,17 @@ fun cardExitQuotaLine(exit: String?, status: String?, quotaShort: String,
                       noProxy: Boolean = false,
                       verifiedAt: String? = null): String {
     val exitShort = when {
-        noProxy -> "Jalur internet: langsung"
+        noProxy -> "Jalur langsung"
         exit.isNullOrBlank() || exit == "belum dicek" ->
-            "Jalur internet belum dicek"
-        else -> "Jalur internet: " + exit.replace(" / ", " ").trim()
+            "Jalur ?"
+        else -> "Jalur " + exit.replace(" / ", " ").trim()
     }
     val prefix = if (status == "Mati" && !noProxy &&
         !exit.isNullOrBlank() && exit != "belum dicek") "Terakhir " else ""
     val verified = if (!noProxy && !verifiedAt.isNullOrBlank() &&
         !exit.isNullOrBlank() && exit != "belum dicek" &&
         exit !in listOf("proxy gagal", "diblokir"))
-        " · terverifikasi $verifiedAt" else ""
+        " · $verifiedAt" else ""
     return "$prefix$exitShort$verified · $quotaShort"
 }
 /** Hasil cek video versi kartu: pendek, detail penuh di semantics. */
@@ -2569,9 +2569,73 @@ fun dataSuffixDecision(installed: String, accountId: String): String =
  *  issue GitHub), user boleh ganti/kosongkan endpoint sendiri.
  *  Hanya https tanpa userinfo, tidak pernah IP tailnet pribadi. */
 const val DEFAULT_LOG_ENDPOINT = "https://muse-control-log.vercel.app/api/log"
+
+/** Host privat/lokal/tailnet/reserved: endpoint log publik dan
+ *  target CONNECT tidak boleh menunjuk ke jaringan lokal HP.
+ *  Nama satu label (intranet) dan .local/.lan/.home/.internal
+ *  ikut ditolak. Murni, tanpa DNS (anti rebinding di lapis ini:
+ *  nama publik yang resolve privat tetap urusan resolver). */
+fun isPrivateOrLocalHost(rawHost: String?): Boolean {
+    val host = rawHost?.trim()?.lowercase()
+        ?.removePrefix("[")?.removeSuffix("]")
+        ?.removeSuffix(".").orEmpty()
+    if (host.isEmpty()) return true
+    if (host == "localhost" || host.endsWith(".localhost") ||
+        host.endsWith(".local") || host.endsWith(".lan") ||
+        host.endsWith(".home") || host.endsWith(".internal") ||
+        host.endsWith(".intranet") || host.endsWith(".corp"))
+        return true
+    // IPv6 loopback/unspecified/link-local/unique-local/multicast,
+    // termasuk IPv4-mapped ::ffff:a.b.c.d.
+    if (':' in host) {
+        if (host == "::" || host == "::1") return true
+        val mapped = host.substringAfterLast("::ffff:", "")
+        if (mapped.isNotEmpty() && '.' in mapped)
+            return isPrivateOrLocalHost(mapped)
+        val first = host.substringBefore(':').toIntOrNull(16)
+            ?: return true
+        return first in 0xfe80..0xfebf || first in 0xfc00..0xfdff ||
+            first in 0xff00..0xffff || first == 0x0100 ||
+            host.startsWith("2001:db8:") || host.startsWith("2001:0db8:")
+    }
+    val parts = host.split('.')
+    if (parts.size == 4 && parts.all { it.isNotEmpty() &&
+            it.all(Char::isDigit) }) {
+        val n = parts.map { it.toIntOrNull() ?: return true }
+        if (n.any { it !in 0..255 }) return true
+        val (a, b) = n[0] to n[1]
+        return a == 0 || a == 10 || a == 127 || a >= 240 ||
+            (a == 100 && b in 64..127) ||
+            (a == 169 && b == 254) ||
+            (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) ||
+            (a == 192 && b == 0) ||
+            (a == 198 && b in 18..19) ||
+            (a == 198 && b == 51) ||
+            (a == 203 && b == 0)
+    }
+    // Nama intranet satu label / label tidak valid = lokal.
+    if ('.' !in host) return true
+    return parts.any { it.isEmpty() || it.startsWith("-") ||
+        it.endsWith("-") || !it.all { c -> c.isLetterOrDigit() || c == '-' } }
+}
+
+/** Target CONNECT forwarder: hanya 443 ke host publik.
+ *  Port lain / privat / .local = SSRF ke jaringan lokal, tolak. */
+fun connectTargetAllowed(host: String?, port: Int): Boolean =
+    port == 443 && !isPrivateOrLocalHost(host)
+
+/** ws polos (tanpa TLS) hanya ke upstream privat/lokal/tailnet;
+ *  ws ke host publik membocorkan token+isi, wajib wss. */
+fun plainWsAllowed(host: String?): Boolean = isPrivateOrLocalHost(host) &&
+    !host.isNullOrBlank()
+
 fun validDebugLogEndpoint(raw: String): Boolean = runCatching {
     val u = java.net.URI(raw.trim())
-    u.scheme == "https" && !u.host.isNullOrBlank() && u.userInfo == null
+    u.scheme == "https" && !u.host.isNullOrBlank() &&
+        u.userInfo == null && u.fragment == null &&
+        (u.port == -1 || u.port == 443) &&
+        !isPrivateOrLocalHost(u.host)
 }.getOrDefault(false)
 fun debugLogSendAllowed(userTap: Boolean, lines: Int, endpoint: String = ""): Boolean =
     userTap && lines > 0 && validDebugLogEndpoint(endpoint)

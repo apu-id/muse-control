@@ -1,0 +1,979 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 8.7.3" type="baseline" client="gradle" dependencies="false" name="AGP (8.7.3)" variant="all" version="8.7.3">
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="                prefs.edit().putString(&quot;data_rusak_last&quot;, rawCorrupt).commit()"
+        errorLine2="                                                                      ~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/Store.kt"
+            line="110"
+            column="71"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        prefs.edit().putString(&quot;data&quot;, sealText(JSONArray(list.map { it.json() }).toString())).commit()"
+        errorLine2="                                                                                               ~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/Store.kt"
+            line="113"
+            column="96"/>
+    </issue>
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        e.commit()"
+        errorLine2="          ~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/Store.kt"
+            line="139"
+            column="11"/>
+    </issue>
+
+    <issue
+        id="ExifInterface"
+        message="Avoid using `android.media.ExifInterface`; use `androidx.exifinterface.media.ExifInterface` instead"
+        errorLine1="import android.media.ExifInterface"
+        errorLine2="       ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="68"
+            column="8"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 33 (current min is 29): `android.Manifest.permission#POST_NOTIFICATIONS`"
+        errorLine1="                        Manifest.permission.POST_NOTIFICATIONS).associateWith {"
+        errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/MainActivity.kt"
+            line="1428"
+            column="25"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 33 (current min is 29): `android.Manifest.permission#POST_NOTIFICATIONS`"
+        errorLine1="                        &quot;Notifikasi (unduhan + selesai bekerja)&quot; to Manifest.permission.POST_NOTIFICATIONS)"
+        errorLine2="                                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/MainActivity.kt"
+            line="1433"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 33 (current min is 29): `android.Manifest.permission#POST_NOTIFICATIONS`"
+        errorLine1="                                    Manifest.permission.POST_NOTIFICATIONS), 4103)"
+        errorLine2="                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/MainActivity.kt"
+            line="1463"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="InlinedApi"
+        message="Field requires API level 33 (current min is 29): `android.content.Context#RECEIVER_NOT_EXPORTED`"
+        errorLine1="            Context.RECEIVER_NOT_EXPORTED)"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="839"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="RequiresFeature"
+        message="`getInstance` should only be called if the feature `PROXY_OVERRIDE` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`"
+        errorLine1="        ProxyController.getInstance().setProxyOverride("
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3227"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="RequiresFeature"
+        message="`addDocumentStartJavaScript` should only be called if the feature `DOCUMENT_START_SCRIPT` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`"
+        errorLine1="            WebViewCompat.addDocumentStartJavaScript(w, &quot;&quot;&quot;"
+        errorLine2="            ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3524"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="RequiresFeature"
+        message="`addDocumentStartJavaScript` should only be called if the feature `DOCUMENT_START_SCRIPT` is present; to check call `androidx.webkit.WebViewFeature#isFeatureSupported`"
+        errorLine1="            WebViewCompat.addDocumentStartJavaScript(w, &quot;&quot;&quot;"
+        errorLine2="            ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3543"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="SdCardPath"
+        message="Do not hardcode &quot;/sdcard/&quot;; use `Environment.getExternalStorageDirectory().getPath()` instead"
+        errorLine1="        File(&quot;/sdcard/Computer&quot;).takeIf { it.isDirectory }"
+        errorLine2="              ~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/AppLog.kt"
+            line="136"
+            column="15"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.compose:compose-bom than 2024.12.01 is available: 2026.12.00"
+        errorLine1="    implementation(platform(&quot;androidx.compose:compose-bom:2024.12.01&quot;))"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="49"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.activity:activity-compose than 1.9.3 is available: 1.13.1"
+        errorLine1="    implementation(&quot;androidx.activity:activity-compose:1.9.3&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="51"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.webkit:webkit than 1.12.1 is available: 1.18.0"
+        errorLine1="    implementation(&quot;androidx.webkit:webkit:1.12.1&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="52"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.work:work-runtime than 2.10.0 is available: 2.12.0"
+        errorLine1="    implementation(&quot;androidx.work:work-runtime:2.10.0&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="53"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.core:core than 1.15.0 is available: 1.20.0"
+        errorLine1="    implementation(&quot;androidx.core:core:1.15.0&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="54"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="ProduceStateDoesNotAssignValue"
+        message="produceState calls should assign `value` inside the producer lambda"
+        errorLine1="                            val avatarBmp by produceState&lt;android.graphics.Bitmap?>("
+        errorLine2="                                             ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/MainActivity.kt"
+            line="1780"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="ProduceStateDoesNotAssignValue"
+        message="produceState calls should assign `value` inside the producer lambda"
+        errorLine1="                            val avatarAnim by produceState&lt;"
+        errorLine2="                                              ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/MainActivity.kt"
+            line="1785"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="AuthLeak"
+        message="Possible credential leak"
+        errorLine1="                                &quot;socks5://user:pass@host:port.&quot;"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/MainActivity.kt"
+            line="1347"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="SetJavaScriptEnabled"
+        message="Using `setJavaScriptEnabled` can introduce XSS vulnerabilities into your application, review carefully"
+        errorLine1="        w.settings.javaScriptEnabled = true"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3494"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="ObsoleteSdkInt"
+        message="This folder configuration (`v26`) is unnecessary; `minSdkVersion` is 29. Merge all the resources in this folder into `mipmap-anydpi`.">
+        <location
+            file="src/main/res/mipmap-anydpi-v26"/>
+    </issue>
+
+    <issue
+        id="StaticFieldLeak"
+        message="Do not place Android context classes in static fields; this is a memory leak"
+        errorLine1="    @Volatile private var appCtx: Context? = null"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/Slots.kt"
+            line="76"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.drawable.ic_bg` appears to be unused"
+        errorLine1="&lt;shape xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot;>&lt;solid android:color=&quot;#1C1A22&quot;/>&lt;/shape>"
+        errorLine2="~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/drawable/ic_bg.xml"
+            line="1"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.drawable.ic_fg` appears to be unused"
+        errorLine1="&lt;vector xmlns:android=&quot;http://schemas.android.com/apk/res/android&quot; android:width=&quot;108dp&quot; android:height=&quot;108dp&quot; android:viewportWidth=&quot;108&quot; android:viewportHeight=&quot;108&quot;>"
+        errorLine2="^">
+        <location
+            file="src/main/res/drawable/ic_fg.xml"
+            line="1"
+            column="1"/>
+    </issue>
+
+    <issue
+        id="KtxExtensionAvailable"
+        message="Add suffix `-ktx` to enable the Kotlin extensions for this library"
+        errorLine1="    implementation(&quot;androidx.core:core:1.15.0&quot;)"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle.kts"
+            line="54"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="            status.text = &quot;${accountLabel} | &quot; + unlockLabel(code)"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="1926"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="            status.text = &quot;${accountLabel} | &quot; + unlockLabel(code)"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="1926"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                status.text = &quot;${accountLabel} | Cek video jalan…&quot;; setTaskTitle(&quot;$accountLabel · Cek video jalan&quot;)"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2012"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                status.text = &quot;${accountLabel} | Cek video jalan…&quot;; setTaskTitle(&quot;$accountLabel · Cek video jalan&quot;)"
+        errorLine2="                                              ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2012"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                status.text = &quot;${accountLabel} | Cek video jalan…&quot;; setTaskTitle(&quot;$accountLabel · Cek video jalan&quot;)"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2021"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                status.text = &quot;${accountLabel} | Cek video jalan…&quot;; setTaskTitle(&quot;$accountLabel · Cek video jalan&quot;)"
+        errorLine2="                                              ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2021"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="        bar.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply { text = &quot;‹ Akun&quot;"
+        errorLine2="                                                                                             ~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2122"
+            column="94"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="        pickerBar?.addView(Button(this).apply { text = &quot;Batalkan salin&quot;"
+        errorLine2="                                                        ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2169"
+            column="57"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="            text = &quot;Batalkan&quot;"
+        errorLine2="                    ~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2199"
+            column="21"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="        draftUndoButton = Button(this).apply { text = &quot;Urungkan&quot;"
+        errorLine2="                                                       ~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2227"
+            column="56"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="            status.text = &quot;Diblokir: jalur internet akun ini &quot; +"
+        errorLine2="                          ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2237"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="            status.text = &quot;Diblokir: jalur internet akun ini &quot; +"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2237"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                &quot;tidak bisa diamankan di HP ini&quot;"
+        errorLine2="                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2238"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="            status.text = &quot;Diblokir: HP ini tidak mendukung jalur internet aman untuk akun ini&quot;"
+        errorLine2="                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2250"
+            column="28"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="            status.text = &quot;$accountLabel | $label&quot;"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2535"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;$accountLabel | $msg&quot;"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2608"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                status.text = &quot;$accountLabel | Draf tersimpan untuk &quot; +"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2787"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                status.text = &quot;$accountLabel | Draf tersimpan untuk &quot; +"
+        errorLine2="                              ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2787"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                status.text = &quot;$accountLabel | Draf tersimpan untuk &quot; +"
+        errorLine2="                                            ~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2787"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    &quot;percakapan lain, ketikan baru tidak ditimpa&quot;"
+        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2788"
+            column="22"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                status.text = &quot;$accountLabel | Draf tersedia, ketikanmu utuh&quot;"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2814"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                status.text = &quot;$accountLabel | Draf tersedia, ketikanmu utuh&quot;"
+        errorLine2="                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2814"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                status.text = &quot;$accountLabel | Draf dipulihkan $jam&quot;"
+        errorLine2="                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2818"
+            column="31"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                status.text = &quot;$accountLabel | Draf dipulihkan $jam&quot;"
+        errorLine2="                                            ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2818"
+            column="45"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="            draftChipText?.text = &quot;Draf dibuang&quot;"
+        errorLine2="                                   ~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2840"
+            column="36"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="            status.text = &quot;$accountLabel | Urungkan kedaluwarsa&quot;"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2896"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="            status.text = &quot;$accountLabel | Urungkan kedaluwarsa&quot;"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2896"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    text = &quot;Coba lagi koneksi&quot;"
+        errorLine2="                            ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2951"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                                isEnabled = true; text = &quot;Coba lagi koneksi&quot;"
+        errorLine2="                                                          ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2979"
+            column="59"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                                text = &quot;Coba lagi koneksi habis&quot;"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2982"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    text = &quot;Login ulang&quot;"
+        errorLine2="                            ~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="2987"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="        status.text = &quot;${a.label} | jalur internet: &quot; +"
+        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3144"
+            column="34"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="            &quot; (data tersimpan)&quot;"
+        errorLine2="             ~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3147"
+            column="14"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                        status.text = &quot;${a.label} | jalur &quot; +"
+        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3216"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                        status.text = &quot;${a.label} | jalur &quot; +"
+        errorLine2="                                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3216"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                        status.text = &quot;${a.label} | jalur &quot; +"
+        errorLine2="                                      ^">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3216"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                        status.text = &quot;${a.label} | jalur &quot; +"
+        errorLine2="                                                 ~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3216"
+            column="50"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                            &quot;, memeriksa ulang…&quot;"
+        errorLine2="                             ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3218"
+            column="30"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="        status.text = &quot;$accountLabel | Diblokir: $reason&quot;"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3287"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="        status.text = &quot;$accountLabel | Diblokir: $reason&quot;"
+        errorLine2="                                    ~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3287"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    text = &quot;Coba lagi koneksi habis&quot;; isEnabled = false"
+        errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3318"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                else { hideDisconnect(); status.text = &quot;${a.label} | jalur internet: $exit · &quot; + exitGateVerifiedAgeLabel(System.currentTimeMillis() - exitVerifiedAtMs); if (web == null) load(a); dispatchPendingRetry(); unlockStart() }"
+        errorLine2="                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3465"
+            column="56"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                else { hideDisconnect(); status.text = &quot;${a.label} | jalur internet: $exit · &quot; + exitGateVerifiedAgeLabel(System.currentTimeMillis() - exitVerifiedAtMs); if (web == null) load(a); dispatchPendingRetry(); unlockStart() }"
+        errorLine2="                                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3465"
+            column="56"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                else { hideDisconnect(); status.text = &quot;${a.label} | jalur internet: $exit · &quot; + exitGateVerifiedAgeLabel(System.currentTimeMillis() - exitVerifiedAtMs); if (web == null) load(a); dispatchPendingRetry(); unlockStart() }"
+        errorLine2="                                                                  ~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3465"
+            column="67"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                        status.text = &quot;$accountLabel | Halaman berhenti berulang, tidak dimuat ulang otomatis. Kembali ke daftar lalu buka lagi.&quot;"
+        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3720"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                        status.text = &quot;$accountLabel | Halaman berhenti berulang, tidak dimuat ulang otomatis. Kembali ke daftar lalu buka lagi.&quot;"
+        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3720"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                        status.text = &quot;$accountLabel | Halaman berhenti berulang, tidak dimuat ulang otomatis. Kembali ke daftar lalu buka lagi.&quot;"
+        errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3720"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                        status.text = &quot;$accountLabel | Halaman berhenti berulang, tidak dimuat ulang otomatis. Kembali ke daftar lalu buka lagi.&quot;"
+        errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3720"
+            column="53"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                    status.text = &quot;$accountLabel | Halaman berhenti, memuat ulang…&quot;"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3730"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                    status.text = &quot;$accountLabel | Halaman berhenti, memuat ulang…&quot;"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3730"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    status.text = &quot;$accountLabel | Halaman berhenti, memuat ulang…&quot;"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3730"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    status.text = &quot;$accountLabel | Halaman berhenti, memuat ulang…&quot;"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3730"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                    status.text = &quot;$accountLabel | Logout, buka lagi dari daftar&quot;"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3770"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="Do not concatenate text displayed with `setText`. Use resource string with placeholders."
+        errorLine1="                    status.text = &quot;$accountLabel | Logout, buka lagi dari daftar&quot;"
+        errorLine2="                                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3770"
+            column="35"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    status.text = &quot;$accountLabel | Logout, buka lagi dari daftar&quot;"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3770"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="SetTextI18n"
+        message="String literal in `setText` can not be translated. Use Android resources instead."
+        errorLine1="                    status.text = &quot;$accountLabel | Logout, buka lagi dari daftar&quot;"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/id/apu/musecontrol/SlotActivity.kt"
+            line="3770"
+            column="49"/>
+    </issue>
+
+</issues>

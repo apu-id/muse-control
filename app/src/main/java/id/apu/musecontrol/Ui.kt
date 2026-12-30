@@ -156,7 +156,7 @@ val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0x
     FilterChip(selected, onClick, { Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) {
                 Text(chipCheckSlot(selected), maxLines = 1) }
-            Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) } },
         enabled = enabled,
         modifier = Modifier.heightIn(min = 48.dp)
             .semantics { contentDescription = "Filter $text" + if (selected) ", dipilih" else "" },
@@ -242,9 +242,21 @@ fun accountAccent(seed: String): Color {
 
 fun accountInitials(label: String): String {
     val clean = label.trim()
-    val digit = clean.lastOrNull { it.isDigit() }
-    val letter = clean.firstOrNull { it.isLetter() }?.uppercase() ?: "M"
-    return if (digit != null && clean.any { it.isLetter() }) "$letter$digit" else letter
+    val words = clean.split(Regex("[^\\p{L}\\p{N}]+"))
+        .filter { it.isNotEmpty() }
+    if (words.isEmpty()) return "M"
+    // MUSE-1 -> M1, "Regsi Wahyu" -> RW, satu kata -> 2 huruf awal.
+    val digit = words.lastOrNull()?.takeIf { w ->
+        w.all { it.isDigit() } }?.lastOrNull()
+    val letters = words.filter { w -> w.any { it.isLetter() } }
+    if (digit != null && letters.isNotEmpty())
+        return "${letters.first().first { it.isLetter() }.uppercase()}$digit"
+    if (letters.size >= 2)
+        return letters.take(2).joinToString("") {
+            it.first { c -> c.isLetter() }.uppercase() }
+    val word = letters.firstOrNull() ?: return "M"
+    return word.filter { it.isLetter() }.take(2).uppercase()
+        .ifEmpty { "M" }
 }
 
 /** Avatar tanpa dot status: status tampil sebagai teks Online/Offline
