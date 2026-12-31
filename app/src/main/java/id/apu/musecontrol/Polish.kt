@@ -48,8 +48,7 @@ object Recent {
     val progress = remember { Animatable(if (reduceMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!reduceMotion)
-            progress.animateTo(1f, tween(cardFadeMs(false),
-                easing = FastOutSlowInEasing))
+            progress.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 150f))
     }
     return this
         .pointerInput(Unit) {
@@ -63,7 +62,9 @@ object Recent {
         }
         .graphicsLayer {
             alpha = progress.value
-            translationY = (1f - progress.value) * 10f
+            translationY = (1f - progress.value) * 26f
+            scaleX = 0.98f + 0.02f * progress.value
+            scaleY = 0.98f + 0.02f * progress.value
         }
 }
 

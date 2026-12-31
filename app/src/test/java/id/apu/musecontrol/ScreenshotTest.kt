@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
+import app.cash.paparazzi.detectEnvironment
 import com.android.resources.Density
 import com.android.resources.NightMode
 import org.junit.Rule
@@ -56,11 +57,20 @@ class ScreenshotTest {
     // 1280x2772 dpi 520 = 394x853 dp. Density enum tidak
     // punya 520: pakai XXXHIGH (640) dengan px diskala
     // 640/520, dp-nya sama persis dengan HP.
+    // sdkVersion 34: layoutlib Paparazzi 1.3.5 belum punya
+    // StaticLayout.setUseBoundsForWidth (API 35) yang dipanggil
+    // Compose 1.9.5 saat SDK_INT >= 35. Di HP asli API 36 tetap
+    // jalur normal; ini cuma batas renderer screenshot CI.
     private val configDasar = DeviceConfig(
         screenWidth = 1575, screenHeight = 3412,
         xdpi = 640, ydpi = 640, density = Density.XXXHIGH)
 
-    @get:Rule val paparazzi = Paparazzi(deviceConfig = configDasar)
+    @get:Rule val paparazzi = Paparazzi(
+        // Layoutlib Paparazzi 1.3.5 belum punya API 35
+        // StaticLayout.setUseBoundsForWidth yang dipanggil
+        // Compose 1.9.5; render screenshot di SDK 34 saja.
+        environment = detectEnvironment().copy(compileSdkVersion = 34),
+        deviceConfig = configDasar)
 
     /**
      * Ganti lebar/fontScale dari baseline. Pada density
@@ -169,8 +179,7 @@ private fun LayarFixture(jumlah: Int = 6, gelap: Boolean = false) {
         shapes = AppShapes,
         typography = AppTypography,
     ) {
-        Surface(Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background) {
+        LiquidBackground(animate = false) {
             Box(Modifier.fillMaxSize()) {
                 Column(
                     Modifier.fillMaxSize()
@@ -179,9 +188,7 @@ private fun LayarFixture(jumlah: Int = 6, gelap: Boolean = false) {
                     verticalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
                     // Header asli: judul + ringkasan, cari + menu 48dp.
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    GlassTopBar(Modifier.heightIn(min = 56.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("Muse Control",
                                 style = MaterialTheme.typography.titleLarge,
@@ -192,13 +199,13 @@ private fun LayarFixture(jumlah: Int = 6, gelap: Boolean = false) {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        OutlinedButton({}, Modifier.size(48.dp)
-                            .semantics { contentDescription = "Cari akun" },
+                        LiquidButton({}, accent = false, modifier = Modifier.size(48.dp),
+                            contentDescriptionText = "Cari akun",
                             contentPadding = PaddingValues(0.dp)) {
                             Text("🔍", maxLines = 1, softWrap = false)
                         }
-                        OutlinedButton({}, Modifier.size(48.dp)
-                            .semantics { contentDescription = "Menu" },
+                        LiquidButton({}, accent = false, modifier = Modifier.size(48.dp),
+                            contentDescriptionText = "Menu",
                             contentPadding = PaddingValues(0.dp)) {
                             Text("⋮", maxLines = 1, softWrap = false)
                         }
@@ -259,12 +266,12 @@ private fun LayarFixture(jumlah: Int = 6, gelap: Boolean = false) {
                     }
                 }
                 // FAB asli: Button 56dp, radius 16dp, kanan bawah.
-                Button({}, Modifier.align(Alignment.BottomEnd)
+                LiquidButton({}, Modifier.align(Alignment.BottomEnd)
                     .padding(end = Space.lg, bottom = Space.lg)
-                    .heightIn(min = 56.dp)
-                    .semantics { contentDescription = "Tambah akun" },
+                    .heightIn(min = 56.dp),
                     shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp)) {
+                    contentDescriptionText = "Tambah akun",
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
                     Text("+ Tambah", maxLines = 1, softWrap = false)
                 }
             }
@@ -298,15 +305,17 @@ private fun AvatarInisial(label: String) {
 @Composable
 private fun KartuAkunFixture(a: AkunFixture) {
     Card(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().liquidGlass(
+            shape = RoundedCornerShape(16.dp),
+            glowIntensity = if (a.pinned) 1.35f else 1.15f,
+            fillBrush = LiquidGlassTokens.glassFill(
+                alphaScale = if (a.pinned) 1.15f else 1f)),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (a.pinned)
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            else MaterialTheme.colorScheme.surfaceContainerLow),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent),
         border = BorderStroke(1.dp,
-            MaterialTheme.colorScheme.outlineVariant),
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
         Column(
             Modifier.fillMaxWidth()
@@ -351,18 +360,15 @@ private fun KartuAkunFixture(a: AkunFixture) {
                         }
                     }
                 }
-                Button({}, Modifier.widthIn(min = 64.dp)
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Buka akun ${a.label}" },
-                    shape = RoundedCornerShape(ButtonRadius),
-                    contentPadding = PaddingValues(horizontal = 10.dp)) {
+                LiquidButton({}, Modifier.widthIn(min = 64.dp)
+                    .heightIn(min = 48.dp),
+                    contentDescriptionText = "Buka akun ${a.label}",
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
                     Text(if (LocalConfiguration.current.screenWidthDp < 360)
                         "↪" else "Buka", maxLines = 1, softWrap = false)
                 }
-                OutlinedButton({}, Modifier.size(48.dp)
-                    .semantics {
-                        contentDescription = "Aksi lain akun ${a.label}" },
-                    shape = RoundedCornerShape(ButtonRadius),
+                LiquidButton({}, accent = false, modifier = Modifier.size(48.dp),
+                    contentDescriptionText = "Aksi lain akun ${a.label}",
                     contentPadding = PaddingValues(0.dp)) {
                     Text("⋮", maxLines = 1, softWrap = false)
                 }

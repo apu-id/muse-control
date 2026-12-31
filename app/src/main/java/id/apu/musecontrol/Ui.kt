@@ -152,26 +152,10 @@ val AccentGradient = Brush.horizontalGradient(listOf(Color(0xFF3A241E), Color(0x
 
 @Composable fun McChip(text: String, selected: Boolean, enabled: Boolean = true,
                       onClick: () -> Unit) {
-    // Centang lebar tetap: slot 14dp selalu ada, chip tidak lompat lebar.
-    FilterChip(selected, onClick, { Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) {
-                Text(chipCheckSlot(selected), maxLines = 1) }
-            Text(text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) } },
-        enabled = enabled,
-        modifier = Modifier.heightIn(min = 48.dp)
-            .semantics { contentDescription = "Filter $text" + if (selected) ", dipilih" else "" },
-        shape = RoundedCornerShape(50),
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                .copy(alpha = 0.5f)),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = enabled, selected = selected,
-            borderColor = MaterialTheme.colorScheme.outline,
-            selectedBorderColor = MaterialTheme.colorScheme.primary,
-            disabledBorderColor = MaterialTheme.colorScheme.outlineVariant))
+    // LiquidGlass: chip kaca pill 48dp, centang slot tetap di teks
+    // biar lebar tidak lompat. Warna dari colorScheme, alpha rendah.
+    GlassChip(text = chipCheckSlot(selected) + " " + text,
+        selected = selected, onClick = onClick, enabled = enabled)
 }
 
 @Composable fun SectionTitle(text: String, subtitle: String? = null) {

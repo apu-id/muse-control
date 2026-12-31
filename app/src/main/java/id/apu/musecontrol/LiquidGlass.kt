@@ -1,19 +1,17 @@
 package id.apu.musecontrol
 
-import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
-import android.graphics.Shader
-import android.os.Build
-import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.drawWithContent
@@ -44,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,9 +52,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -87,16 +83,16 @@ object LiquidGlassTokens {
 
     /** Animasi pegas responsif untuk micro-interaction kartu/tombol kaca. */
     fun pressSpring() = spring<Float>(
-        dampingRatio = 0.6f,
-        stiffness = 400f
+        dampingRatio = 0.55f,
+        stiffness = 260f
     )
 
     @Composable
     fun glassFill(alphaScale: Float = 1f): Brush {
         val dark = isSystemInDarkTheme()
         val scheme = MaterialTheme.colorScheme
-        val top = scheme.surfaceContainerHigh.copy(alpha = (if (dark) 0.62f else 0.78f) * alphaScale)
-        val bottom = scheme.surfaceContainerLow.copy(alpha = (if (dark) 0.42f else 0.56f) * alphaScale)
+        val top = scheme.surfaceContainerHigh.copy(alpha = (if (dark) 0.38f else 0.34f) * alphaScale)
+        val bottom = scheme.surfaceContainerLow.copy(alpha = (if (dark) 0.26f else 0.22f) * alphaScale)
         return Brush.linearGradient(
             colors = listOf(top, bottom),
             start = Offset.Zero,
@@ -109,13 +105,13 @@ object LiquidGlassTokens {
         val dark = isSystemInDarkTheme()
         val scheme = MaterialTheme.colorScheme
         val edge = if (dark) scheme.onSurface else scheme.surfaceContainerLowest
-        val peak = (if (dark) 0.34f else 0.85f) * glowIntensity.coerceIn(0f, 1.5f)
-        val mid = (if (dark) 0.14f else 0.35f) * glowIntensity.coerceIn(0f, 1.5f)
+        val peak = (if (dark) 0.38f else 0.70f) * glowIntensity.coerceIn(0f, 1.5f)
+        val mid = (if (dark) 0.16f else 0.30f) * glowIntensity.coerceIn(0f, 1.5f)
         return Brush.linearGradient(
             colors = listOf(
                 edge.copy(alpha = peak.coerceIn(0f, 1f)),
                 edge.copy(alpha = mid.coerceIn(0f, 1f)),
-                scheme.primary.copy(alpha = (if (dark) 0.16f else 0.10f) * glowIntensity.coerceIn(0f, 1.5f)),
+                scheme.primary.copy(alpha = (if (dark) 0.22f else 0.16f) * glowIntensity.coerceIn(0f, 1.5f)),
                 Color.Transparent
             ),
             start = Offset.Zero,
@@ -127,7 +123,7 @@ object LiquidGlassTokens {
     fun specularHighlight(intensity: Float = 1f): Brush {
         val dark = isSystemInDarkTheme()
         val highlight = if (dark) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerLowest
-        val alpha = (if (dark) 0.10f else 0.32f) * intensity.coerceIn(0f, 1.5f)
+        val alpha = (if (dark) 0.10f else 0.24f) * intensity.coerceIn(0f, 1.5f)
         return Brush.linearGradient(
             colors = listOf(
                 highlight.copy(alpha = alpha.coerceIn(0f, 1f)),
@@ -139,29 +135,20 @@ object LiquidGlassTokens {
     }
 }
 
-/**
- * Memuat sumber AGSL dari `res/raw/liquid_glass.agsl` sekali per Context.
- * Hanya dipanggil di Android 13 (API 33+) agar aman di API 29-32.
- */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@Composable
-private fun rememberLiquidShader(): RuntimeShader? {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            val source = context.resources.openRawResource(R.raw.liquid_glass)
-                .bufferedReader().use { it.readText() }
-            RuntimeShader(source)
-        }.getOrNull()
-    }
-}
+/** Backdrop Kyant0 (library GitHub Kyant0/AndroidLiquidGlass,
+ *  Apache-2.0): latar direkam sekali, tiap elemen kaca
+ *  menyampling-nya lewat drawBackdrop. Bukan shader sendiri. */
+val LocalLiquidBackdrop = compositionLocalOf<LayerBackdrop?> { null }
 
 /**
- * Modifier reusable untuk efek Liquid Glass:
- * - Lapisan transparansi bertingkat + specular highlight di atas
- * - Border tipis bercahaya (1dp gradient)
- * - Fallback otomatis untuk API < 31 (tanpa RenderEffect) dan API 31-32 (tanpa AGSL)
- * - Refraksi AGSL opsional (API 33+) saat [shaderIntensity] > 0f
+ * Modifier Liquid Glass via Kyant0 backdrop:
+ * colorControls saturasi moderat -> blur -> lens refraksi
+ * tepi. Kalibrasi tengah sintesis review Gemini+DeepSeek
+ * (tanpa vibrancy 1,5x, tanpa chromatic aberration,
+ * tanpa streak): saturasi 1,25, blur 8dp,
+ * lens height 16dp amount 28dp, highlight 0,75dp/0,60. Teks di atasnya tajam.
+ * Tanpa backdrop (dialog/sheet) atau API <31: fill + border
+ * saja, tetap terbaca.
  */
 @Composable
 fun Modifier.liquidGlass(
@@ -169,28 +156,45 @@ fun Modifier.liquidGlass(
     borderGradient: Brush = LiquidGlassTokens.luminousBorder(),
     fillBrush: Brush = LiquidGlassTokens.glassFill(),
     glowIntensity: Float = 1f,
-    blurRadius: Dp = 0.dp,
-    shaderIntensity: Float = 0f,
+    blurRadius: Dp = 8.dp,
+    shaderIntensity: Float = 1f,
     shaderTime: Float = 0f,
     touchPoint: Offset = Offset(0.5f, 0.5f)
 ): Modifier {
-    val specular = LiquidGlassTokens.specularHighlight(glowIntensity)
-
-    // Blur/shader TIDAK diterapkan ke modifier konten: teks di
-    // dalamnya ikut buram. Efek hanya fill+specular di belakang
-    // konten (drawBehind), teks selalu tajam di atasnya.
-    return this
-        .clip(shape)
-        .drawBehind {
-            drawRect(brush = fillBrush)
-            drawRect(brush = specular)
-        }
-        .border(BorderStroke(LiquidGlassTokens.BorderWidth, borderGradient), shape)
+    val backdrop = LocalLiquidBackdrop.current
+    val density = LocalDensity.current
+    val blurPx = with(density) { blurRadius.toPx() }
+    val lensHeightPx = with(density) { 16.dp.toPx() }
+    val lensAmountPx = with(density) { 28.dp.toPx() } * shaderIntensity
+    val base = if (backdrop != null) {
+        this.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                colorControls(saturation = 1.25f)
+                blur(blurPx)
+                lens(lensHeightPx, lensAmountPx, depthEffect = false,
+                    chromaticAberration = false)
+            },
+            highlight = { Highlight(width = 0.75.dp,
+                alpha = (0.60f * glowIntensity).coerceIn(0f, 1f)) },
+            shadow = { Shadow(radius = 12.dp,
+                color = Color.Black.copy(alpha = 0.06f)) },
+            onDrawSurface = { drawRect(brush = fillBrush) }
+        )
+    } else {
+        this.clip(shape).drawBehind { drawRect(brush = fillBrush) }
+    }
+    return base.border(
+        BorderStroke(LiquidGlassTokens.BorderWidth, borderGradient), shape)
 }
 
 /**
- * Latar belakang mesh gradient animasi sangat halus (hemat GPU, tanpa blur berat).
- * Cocok dipakai di belakang kartu kaca agar transparansi terlihat hidup.
+ * Latar statis kalem: background solid + dua tint radial sangat
+ * tipis, tanpa streak, tanpa animasi. Direkam Kyant0 sebagai
+ * backdrop yang diblur + direfraksi elemen kaca di atasnya.
+ * [animate] dipertahankan buat kompatibilitas pemanggil,
+ * sengaja tidak menganimasikan apa pun (hemat GPU, anti-lebay).
  */
 @Composable
 fun LiquidBackground(
@@ -200,62 +204,32 @@ fun LiquidBackground(
 ) {
     val scheme = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
-    val shift by if (animate) {
-        val transition = rememberInfiniteTransition(label = "liquidBg")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 12_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "bgShift"
-        )
-    } else {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0.25f) }
+    val backdrop = rememberLayerBackdrop {
+        drawRect(scheme.background)
+        drawContent()
     }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .drawWithContent {
-                val w = size.width
-                val h = size.height
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            scheme.primary.copy(alpha = if (dark) 0.22f else 0.14f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * (0.18f + 0.12f * shift), h * (0.10f + 0.08f * shift)),
-                        radius = w * 0.78f
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            scheme.secondary.copy(alpha = if (dark) 0.24f else 0.14f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * (0.85f - 0.14f * shift), h * (0.28f + 0.16f * shift)),
-                        radius = w * 0.72f
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            scheme.tertiary.copy(alpha = if (dark) 0.18f else 0.10f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * (0.45f + 0.10f * shift), h * (0.86f - 0.10f * shift)),
-                        radius = w * 0.68f
-                    )
-                )
-                drawContent()
-            },
-        content = content
-    )
+    Box(modifier = modifier.fillMaxSize().background(scheme.background)) {
+        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).drawBehind {
+            drawRect(scheme.background)
+            drawCircle(brush = Brush.radialGradient(
+                colors = listOf(
+                    scheme.primary.copy(alpha = if (dark) 0.12f else 0.08f),
+                    Color.Transparent),
+                center = Offset(size.width * 0.15f, size.height * 0.08f),
+                radius = size.width * 0.9f))
+            drawCircle(brush = Brush.radialGradient(
+                colors = listOf(
+                    scheme.secondary.copy(alpha = if (dark) 0.10f else 0.06f),
+                    Color.Transparent),
+                center = Offset(size.width * 0.9f, size.height * 0.85f),
+                radius = size.width * 0.9f))
+        })
+        CompositionLocalProvider(
+            LocalLiquidBackdrop provides backdrop,
+            LocalContentColor provides scheme.onBackground) {
+            content()
+        }
+    }
 }
 
 /** Kartu Liquid Glass reusable dengan opsi glow dan radius besar. */
@@ -301,7 +275,7 @@ fun LiquidButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.96f else 1f,
+        targetValue = if (pressed && enabled) 0.97f else 1f,
         animationSpec = LiquidGlassTokens.pressSpring(),
         label = "liquidBtnScale"
     )
@@ -309,8 +283,8 @@ fun LiquidButton(
     val fill = if (accent && enabled) {
         Brush.linearGradient(
             listOf(
-                scheme.primaryContainer.copy(alpha = 0.92f),
-                scheme.secondaryContainer.copy(alpha = 0.78f)
+                scheme.primary.copy(alpha = 0.94f),
+                scheme.secondary.copy(alpha = 0.82f)
             )
         )
     } else if (!enabled) {
@@ -325,7 +299,7 @@ fun LiquidButton(
     }
     val contentColor = when {
         !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.55f)
-        accent -> scheme.onPrimaryContainer
+        accent -> scheme.onPrimary
         else -> scheme.onSurface
     }
 
@@ -333,7 +307,7 @@ fun LiquidButton(
         modifier = modifier
             .scale(scale)
             .defaultMinSize(minWidth = LiquidGlassTokens.MinTouchTarget, minHeight = LiquidGlassTokens.MinTouchTarget)
-            .liquidGlass(shape = shape, fillBrush = fill, glowIntensity = if (pressed) 1.35f else 1f)
+            .liquidGlass(shape = shape, fillBrush = fill, glowIntensity = if (pressed) 1.15f else 1f)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -387,7 +361,7 @@ fun GlassChip(
             .liquidGlass(
                 shape = shape,
                 fillBrush = fill,
-                glowIntensity = if (selected) 1.25f else 0.9f
+                glowIntensity = if (selected) 1.1f else 0.9f
             )
             .clickable(enabled = enabled, role = Role.Checkbox, onClick = onClick)
             .semantics {
@@ -417,9 +391,9 @@ fun GlassTopBar(
             .fillMaxWidth()
             .liquidGlass(
                 shape = RoundedCornerShape(LiquidGlassTokens.PillCorner),
-                glowIntensity = 1.1f
+                glowIntensity = 1f
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content
@@ -440,7 +414,7 @@ fun GlassDialogSurface(
         GlassCard(
             shape = RoundedCornerShape(LiquidGlassTokens.HeroCorner),
             contentPadding = PaddingValues(20.dp),
-            glowIntensity = 1.15f,
+            glowIntensity = 1f,
             content = content
         )
     }
@@ -532,7 +506,7 @@ fun ProfileSwitcherSheet(
                             .liquidGlass(
                                 shape = RoundedCornerShape(LiquidGlassTokens.CardCorner),
                                 fillBrush = rowFill,
-                                glowIntensity = if (item.active) 1.3f else 0.85f
+                                glowIntensity = if (item.active) 1.1f else 0.85f
                             )
                             .clickable(
                                 interactionSource = interaction,

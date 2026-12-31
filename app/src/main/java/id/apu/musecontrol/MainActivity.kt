@@ -625,6 +625,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val aliveNow = remember(tick, list) { Slots.aliveIds() }
+        LiquidBackground(animate = true) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 16.dp).padding(vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -633,9 +634,7 @@ class MainActivity : ComponentActivity() {
                 list.map { statuses[it.id] },
                 list.map { QuotaCache.load(this@MainActivity, it.id)?.percentLeft },
                 events.filter { it[2] == "unlock" }.map { it[0] to it[3] }) }
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).fadeSlide(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassTopBar(Modifier.heightIn(min = 56.dp).fadeSlide()) {
                 Column(Modifier.weight(1f)) {
                     Text("Muse Control", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -644,16 +643,16 @@ class MainActivity : ComponentActivity() {
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedButton({ searchOpen = !searchOpen },
-                    Modifier.size(48.dp).semantics {
-                        contentDescription = "Cari akun" },
+                LiquidButton({ searchOpen = !searchOpen }, accent = false,
+                    modifier = Modifier.size(48.dp),
+                    contentDescriptionText = "Cari akun",
                     contentPadding = PaddingValues(0.dp)) {
                     Text("\uD83D\uDD0D", maxLines = 1, softWrap = false) }
                 var headerMenu by remember { mutableStateOf(false) }
                 Box {
-                    OutlinedButton({ headerMenu = true },
-                        Modifier.size(48.dp).semantics {
-                            contentDescription = "Menu" },
+                    LiquidButton({ headerMenu = true }, accent = false,
+                        modifier = Modifier.size(48.dp),
+                        contentDescriptionText = "Menu",
                         contentPadding = PaddingValues(0.dp)) { Text("\u22EE") }
                     DropdownMenu(headerMenu, { headerMenu = false }) {
                         DropdownMenuItem(text = { Text("Pengaturan") },
@@ -1601,7 +1600,7 @@ class MainActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(if (padat) 8.dp else 12.dp)) {
             sections.forEach { (title, ids) ->
             stickyHeader(key = "hdr-${sections.indexOfFirst { it.first == title }}-$title", contentType = "header") {
-                Surface(color = MaterialTheme.colorScheme.surface,
+                Surface(color = androidx.compose.ui.graphics.Color.Transparent,
                     modifier = Modifier.fillMaxWidth()) {
                     Text(title, Modifier.padding(vertical = 2.dp),
                         style = MaterialTheme.typography.labelLarge,
@@ -1721,6 +1720,13 @@ class MainActivity : ComponentActivity() {
                     .fadeSlide(index + 2)
                     // Kartu satu grup baca: semantics gabung di kartu,
                     // tombol Buka/⋮ tetap fokus sendiri di dalamnya.
+                    .liquidGlass(shape = RoundedCornerShape(16.dp),
+                        glowIntensity = if (a.pinned) 1.1f else 1f,
+                        fillBrush = if (exit?.get(3) in listOf("proxy gagal", "diblokir"))
+                            androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.82f),
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.62f)))
+                        else LiquidGlassTokens.glassFill(alphaScale = if (a.pinned) 1.15f else 1f))
                     .semantics { contentDescription = "Akun ${a.label}, status " +
                         plainStatusLabel(status?.get(3)) +
                         (status?.get(0)?.let { " jam $it" } ?: "") +
@@ -1748,7 +1754,7 @@ class MainActivity : ComponentActivity() {
                         (unlockLast?.let { ", " + plainUiText(unlockLabel(it[3])) + " " + it[0] } ?: "") },
                     shape = RoundedCornerShape(16.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    colors = CardDefaults.cardColors(containerColor = if (exit?.get(3) in listOf("proxy gagal", "diblokir")) MaterialTheme.colorScheme.errorContainer else if (a.pinned) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow),
+                    colors = CardDefaults.cardColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                     border = androidx.compose.foundation.BorderStroke(
                         if (cardPressed || cardFocused ||
                             a.id == highlightAccountId) 2.dp else 1.dp,
@@ -1758,7 +1764,7 @@ class MainActivity : ComponentActivity() {
                             cardPressed || cardFocused ->
                                 MaterialTheme.colorScheme.primary
                             a.id == activeId -> accountAccent(a.id).copy(alpha = 0.7f)
-                            else -> MaterialTheme.colorScheme.outlineVariant })) {
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f) })) {
                     var cardVisible by remember(a.id) { mutableStateOf(false) }
                     var menuOpen by remember(a.id) { mutableStateOf(false) }
                     Column(Modifier.fillMaxWidth().padding(horizontal = if (padat) 12.dp else 16.dp, vertical = if (padat) 8.dp else 12.dp)
@@ -1877,21 +1883,19 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                             }
-                            Button({ if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
+                            LiquidButton({ if (guard("open-" + a.id)) { view.tick(); Recent.mark(this@MainActivity, a.id)
                                 Slots.open(this@MainActivity, a) } },
                                 Modifier.widthIn(min = 64.dp).heightIn(min = if (padat) 40.dp else 48.dp)
                                     .focusRequester(cardFocus.getOrPut(a.id) { FocusRequester() })
                                     .onFocusChanged { if (it.isFocused)
-                                        focusedAccountId = a.id }
-                                    .semantics { contentDescription = "Buka akun ${a.label}" },
-                                shape = RoundedCornerShape(ButtonRadius),
-                                contentPadding = PaddingValues(horizontal = 10.dp)) {
+                                        focusedAccountId = a.id },
+                                contentDescriptionText = "Buka akun ${a.label}",
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)) {
                                 Text(if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360) "↪" else "Buka", maxLines = 1, softWrap = false) }
                             Box {
-                                OutlinedButton({ menuOpen = true },
-                                    Modifier.size(if (padat) 40.dp else 48.dp)
-                                        .semantics { contentDescription = "Aksi lain akun ${a.label}" },
-                                    shape = RoundedCornerShape(ButtonRadius),
+                                LiquidButton({ menuOpen = true }, accent = false,
+                                    modifier = Modifier.size(if (padat) 40.dp else 48.dp),
+                                    contentDescriptionText = "Aksi lain akun ${a.label}",
                                     contentPadding = PaddingValues(0.dp)) { Text("⋮") }
                                 DropdownMenu(menuOpen, { menuOpen = false }) {
                                     if (cekRunning) DropdownMenuItem(
@@ -1975,14 +1979,15 @@ class MainActivity : ComponentActivity() {
             }
 
         }
-        Button({ addError = ""; showAdd = true },
+        LiquidButton({ addError = ""; showAdd = true },
             Modifier.align(Alignment.BottomEnd).systemBarsPadding()
                 .padding(end = 16.dp, bottom = 16.dp)
-                .heightIn(min = 56.dp).focusRequester(addBtnFocus)
-                .semantics { contentDescription = "Tambah akun" },
+                .heightIn(min = 56.dp).focusRequester(addBtnFocus),
             shape = RoundedCornerShape(16.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp)) {
+            contentDescriptionText = "Tambah akun",
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
             Text("+ Tambah", maxLines = 1, softWrap = false) }
+        }
         }
         autoConfirm?.let { target ->
             val label = if (target == "global") "semua akun"
