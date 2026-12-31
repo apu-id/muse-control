@@ -422,7 +422,8 @@ class RulesTest {
         assertEquals("a%2Bb", percentEncode("a+b"))
         // Summary aman: panjang saja.
         val sum = proxySummary(parseProxy("wss://jp.example/ws?k=$tok")!!)
-        assertEquals("wss jp.example:443/ws tokenLen=64", sum)
+        assertEquals("wss ***:443 tokenLen=64", sum)
+        assertFalse(sum.contains("jp.example"))
         assertFalse(sum.contains(tok))
         assertEquals(sum, redact("mengecek proxy $sum").removePrefix("mengecek proxy "))
         assertEquals("token=***", redact("token=$tok"))
@@ -2236,5 +2237,52 @@ class RulesTest {
         assertFalse(webStateRestoreAllowed("https://muse.ai/chat/a", true))
         assertFalse(webStateRestoreAllowed("https://muse.ai/login", false))
         assertFalse(webStateRestoreAllowed(null, false))
+    }
+
+    @Test fun auditPatchKuotaStatusProxyBackup() {
+        // Kuota invalid ditolak, bukan di-coerce 0/100.
+        assertEquals(0, validPercentUsed(0))
+        assertEquals(100, validPercentUsed(100))
+        assertEquals(42, validPercentUsed(42))
+        assertNull(validPercentUsed(-1))
+        assertNull(validPercentUsed(101))
+        assertNull(validPercentUsed(1000))
+        // Status: host asing/error = Belum dicek, bukan Mati.
+        assertEquals("Belum dicek",
+            statusHostVerdict("example.com", "https://example.com/"))
+        assertEquals("Belum dicek",
+            statusHostVerdict("muse.ai", "https://muse.ai/",
+                mainFrameError = true))
+        assertEquals("Belum dicek",
+            statusHostVerdict(null, "about:blank"))
+        // Checkpoint/captcha hanya host terkait login.
+        assertEquals("Captcha", statusHostVerdict(
+            "www.facebook.com", "https://www.facebook.com/checkpoint/"))
+        assertEquals("Captcha", statusHostVerdict(
+            "muse.ai", "https://muse.ai/captcha"))
+        assertEquals("Belum dicek", statusHostVerdict(
+            "evil.example.com", "https://evil.example.com/checkpoint"))
+        // Host Muse tanpa checkpoint = baca DOM (null).
+        assertNull(statusHostVerdict("muse.ai", "https://muse.ai/"))
+        assertNull(statusHostVerdict("app.muse.ai",
+            "https://app.muse.ai/chat"))
+        // Host terkait bukan Muse tanpa checkpoint: belum dicek.
+        assertEquals("Belum dicek", statusHostVerdict(
+            "www.meta.com", "https://www.meta.com/"))
+        // proxySummary: host/path tidak mentah.
+        val sum = proxySummary(ProxySpec("socks5", "jp.secret.example",
+            1080, "user", "pass"))
+        assertFalse(sum.contains("secret"))
+        assertTrue(sum.contains("***:1080"))
+        // Backup strict tetap dipakai (fail-closed, bukan direct).
+        val strict = Account("id", "x", "wss", "jp.example", 443,
+            "", "tok", backup = "wss://us.example/ws?k=tok2",
+            strict = true)
+        assertEquals(2, forwarderProxies(strict).size)
+        assertEquals("us.example", forwarderProxies(strict)[1].host)
+        val strictNoBackup = strict.copy(backup = "")
+        assertEquals(1, forwarderProxies(strictNoBackup).size)
+        val nonStrict = strict.copy(strict = false)
+        assertEquals(2, forwarderProxies(nonStrict).size)
     }
 }

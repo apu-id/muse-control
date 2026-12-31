@@ -69,12 +69,43 @@ private fun percentDecode(s: String): String {
 
 /** Ringkasan aman buat UI/log: host/path + panjang token saja, token tidak pernah tampil. */
 fun proxySummary(p: ProxySpec): String = when (p.type) {
+    // Host/path proxy tidak tampil mentah (UI/log): cukup tipe,
+    // port, dan panjang kredensial buat verifikasi.
     "none" -> "tanpa proxy"
-    "ws", "wss" -> "${p.type} ${p.host}:${p.port}${p.path} tokenLen=${p.pass.length}"
-    else -> "${p.type} ${p.host}:${p.port}" + if (p.user.isEmpty()) "" else " loginLen=${p.pass.length}"
+    "ws", "wss" -> "${p.type} ***:${p.port} tokenLen=${p.pass.length}"
+    else -> "${p.type} ***:${p.port}" + if (p.user.isEmpty()) "" else " loginLen=${p.pass.length}"
 }
 fun proxySummary(a: Account): String =
     proxySummary(ProxySpec(a.type, a.host, a.port, a.user, a.pass, a.path))
+
+/** Persen kuota valid 0..100 saja; di luar itu data rusak,
+ *  ditolak (null), BUKAN di-coerce jadi 0/100 karangan. */
+fun validPercentUsed(v: Int): Int? = v.takeIf { it in 0..100 }
+
+/** Host terkait login Muse: muse.ai + Meta/Facebook. */
+fun loginRelatedHost(host: String?): Boolean {
+    val h = host?.lowercase().orEmpty()
+    return listOf("muse.ai", "meta.com", "facebook.com")
+        .any { h == it || h.endsWith(".$it") }
+}
+fun museHost(host: String?): Boolean {
+    val h = host?.lowercase().orEmpty()
+    return h == "muse.ai" || h.endsWith(".muse.ai")
+}
+
+/** Vonis status dari host/URL saja, sebelum JS halaman:
+ *  "Captcha" hanya host terkait login, host asing/error =
+ *  "Belum dicek" (bukan "Mati"), null = host Muse, baca DOM.
+ *  "Mati" hanya dari bukti DOM host Muse. Murni buat tes. */
+fun statusHostVerdict(host: String?, url: String,
+                      mainFrameError: Boolean = false): String? {
+    if (mainFrameError) return "Belum dicek"
+    val u = url.lowercase()
+    if (loginRelatedHost(host) &&
+        (u.contains("checkpoint") || u.contains("captcha")))
+        return "Captcha"
+    return if (museHost(host)) null else "Belum dicek"
+}
 
 /** URL kanonis buat simpan backup. Mengandung token: jangan pernah di-log. */
 fun proxyUrl(p: ProxySpec): String = when (p.type) {

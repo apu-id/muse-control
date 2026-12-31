@@ -27,12 +27,13 @@ jobs:
       - name: Siapkan keystore permanen (opsional)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musecontrol.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/musecontrol.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Secret KEYSTORE_B64 kosong, APK build ini ditandatangani debug keystore."
+            echo "::warning::Secret KEYSTORE_B64/KEYSTORE_PASSWORD kosong, APK build ini ditandatangani debug keystore."
           fi
       - name: Unit test + build release APK
         env:

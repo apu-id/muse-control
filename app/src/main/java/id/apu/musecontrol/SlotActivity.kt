@@ -652,7 +652,10 @@ open class SlotActivity : Activity() {
     }
     private fun cleanupUploadCache() {
         runCatching {
-            val base = File(cacheDir, "upload_clean"); if (!base.isDirectory) return
+            // Scope akun ini saja: cleanup slot ini tidak boleh
+            // menghapus cache upload akun lain.
+            val base = File(cacheDir, "upload_clean/$accountId")
+            if (!base.isDirectory) return
             val now = System.currentTimeMillis()
             var files = base.walkTopDown().filter { it.isFile }.toList()
             files.filter { now - it.lastModified() > 3600_000 }
@@ -1110,7 +1113,7 @@ open class SlotActivity : Activity() {
                         contentResolver.update(uri!!, values, null, null)
                         resp?.close(); direct?.disconnect()
                         AppLog.add(applicationContext, "INFO", "unduh", job.accountId,
-                            "unduhan selesai lewat exit akun ${job.label}: $name")
+                            "unduhan selesai lewat exit akun ${job.label}")
                         cleanupLater()
                         hideDownloadBar(job.id)
                         notifyDownload(job, "Unduhan akun ${job.label} selesai",
@@ -1310,16 +1313,22 @@ open class SlotActivity : Activity() {
     private fun checkStatus(w: WebView) {
         val url = w.url ?: return
         lastHost = Uri.parse(url).host?.lowercase() ?: ""
-        if (url.contains("checkpoint") || url.contains("captcha")) {
-            report("Captcha"); hideLoading()
-            status.text = checkpointHelpText(accountLabel)
-            status.contentDescription = checkpointHelpText(accountLabel)
-        }
-        else if (!onMuse(url)) report("Mati")
-        else w.evaluateJavascript(STATUS_JS) {
-            val value = it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek"
-            report(value)
-            if (value != "Mati") { captureAvatar(w); captureQuota(w) }
+        // Host asing/error = Belum dicek, bukan Mati; checkpoint/
+        // captcha hanya host terkait login; Mati hanya bukti
+        // DOM host Muse di bawah.
+        when (statusHostVerdict(lastHost, url, mainFrameError)) {
+            "Captcha" -> {
+                report("Captcha"); hideLoading()
+                status.text = checkpointHelpText(accountLabel)
+                status.contentDescription =
+                    checkpointHelpText(accountLabel)
+            }
+            "Belum dicek" -> report("Belum dicek")
+            else -> w.evaluateJavascript(STATUS_JS) {
+                val value = it.trim('"').takeIf { s -> s == "Mati" || s == "Hidup" } ?: "Belum dicek"
+                report(value)
+                if (value != "Mati") { captureAvatar(w); captureQuota(w) }
+            }
         }
     }
 
@@ -1429,8 +1438,7 @@ open class SlotActivity : Activity() {
         if (force && now - lastQuotaAt < 2_000) return
         if (!onMuse(w.url)) {
             if (usageMode) AppLog.add(applicationContext, "WARN", "quota", accountId,
-                "quota belum terbaca: host-salah-" +
-                    (Uri.parse(w.url ?: "").host ?: "kosong"))
+                "quota belum terbaca: host-salah")
             return
         }
         lastQuotaAt = now
@@ -2054,7 +2062,7 @@ open class SlotActivity : Activity() {
         usageMode = intent.getBooleanExtra("usage", false)
         avatarForceRefresh = intent.getBooleanExtra("refreshAvatar", false)
         accountId = a.id
-        accountLabel = a.label
+        accountLabel = a.label; AppLog.noteLabel(a.label)
         slotIndex = intent.getIntExtra("slotIndex", -1)
         slotGeneration = intent.getIntExtra("slotGeneration", 0)
         // Privasi Recents saja, screenshot/record user TIDAK
@@ -2637,6 +2645,9 @@ open class SlotActivity : Activity() {
     @Volatile private var loadingStartedAt = 0L
     @Volatile private var loadingFinished = true
     @Volatile private var pageLoading = false
+    // Error main-frame terakhir: onPageFinished/checkStatus
+    // menghormatinya sampai navigasi berikutnya mulai.
+    @Volatile private var mainFrameError = false
     private val loadingTimeout = Runnable {
         if (skeletonTimedOut(loadingStartedAt,
                 android.os.SystemClock.elapsedRealtime(), loadingFinished)) {
@@ -3219,6 +3230,7 @@ open class SlotActivity : Activity() {
                         status.contentDescription = status.text
                         check(a, current) } }
             })
+        val oldForwarder = forwarder
         forwarder = f
         f.start()
         AppLog.add(this, "DEBUG", "proxy", a.id, "mengecek proxy " + proxySummary(a) + ", WebView slot ini lewat forwarder lokal akun ini")
@@ -3226,6 +3238,12 @@ open class SlotActivity : Activity() {
         val connectGen = exitGateGeneration
         ProxyController.getInstance().setProxyOverride(
             config, mainExecutor) {
+            // Override baru sudah terpasang: forwarder lama
+            // ditutup/diblokir sekarang (sebelum ini WebView
+            // masih menunjuk port lama, jangan diputus duluan).
+            if (oldForwarder != null && oldForwarder !== f &&
+                    oldForwarder !== forwarder)
+                oldForwarder.close()
             // Callback override lama dibuang: tidak membuka
             // gerbang forwarder/generasi baru.
             if (!isDestroyed && f === forwarder &&
@@ -3467,6 +3485,21 @@ open class SlotActivity : Activity() {
         }
     }
 
+    /** Lepas WebView tuntas: parent, client, JS interface,
+     *  download listener, baru destroy. web=null bila itu dia. */
+    private fun destroyWebView(view: WebView) {
+        runCatching { view.stopLoading() }
+        runCatching { (view.parent as? android.view.ViewGroup)
+            ?.removeView(view) }
+        runCatching { view.webViewClient = WebViewClient() }
+        runCatching { view.webChromeClient = WebChromeClient() }
+        runCatching { view.removeJavascriptInterface("McAvatar") }
+        runCatching { view.setDownloadListener(null) }
+        if (web === view) web = null
+        avatarBridge = null
+        runCatching { view.destroy() }
+    }
+
     private fun load(a: Account) {
         // Pintu load: proxy/strict belum TERBUKA = skeleton
         // sebab+retry, tidak ada loadUrl/preconnect bocor.
@@ -3479,6 +3512,19 @@ open class SlotActivity : Activity() {
             status.contentDescription = status.text
             showSkeleton(true); showRetry(); return }
         showSkeleton(false)
+        // WebView lama (kalau ada) dihancurkan dulu: dua WebView
+        // hidup di satu slot = polling/client lama nyangkut.
+        web?.let { old ->
+            handler.removeCallbacks(watch)
+            handler.removeCallbacks(approve)
+            handler.removeCallbacks(health)
+            handler.removeCallbacks(avatarRetry)
+            handler.removeCallbacks(unlockPoll)
+            webWrap?.let { root.removeView(it) }
+            webWrap = null; loadingOverlay = null
+            loadingText = null; loadingActions = null
+            destroyWebView(old)
+        }
         val w = WebView(this)
         w.setBackgroundColor(materialYouColor(this, "background"))
         web = w
@@ -3655,7 +3701,7 @@ open class SlotActivity : Activity() {
                 // Subresource gagal (gambar/script) bukan sesi putus:
                 // jangan sentuh halaman/chat yang sedang jalan.
                 if (!request.isForMainFrame) return
-                pageLoading = false
+                pageLoading = false; mainFrameError = true
                 val cause = webErrorCause(error.errorCode)
                 AppLog.add(applicationContext, "ERROR", "halaman", accountId,
                     "halaman utama gagal dimuat akun $accountLabel: $cause " +
@@ -3717,6 +3763,19 @@ open class SlotActivity : Activity() {
                 // Buat ulang WebView akun ini saja; slot lain tidak disentuh.
                 if (!rendererRecreateAllowed(rendererCrashes)) {
                     handler.post {
+                        // Berhenti total: polling lepas, WebView
+                        // mati dihancurkan, web=null biar watch/
+                        // approve tidak menyentuh view mati.
+                        handler.removeCallbacks(watch)
+                        handler.removeCallbacks(approve)
+                        handler.removeCallbacks(health)
+                        handler.removeCallbacks(avatarRetry)
+                        handler.removeCallbacks(unlockPoll)
+                        handler.removeCallbacks(usageNav)
+                        webWrap?.let { root.removeView(it) }
+                        webWrap = null; loadingOverlay = null
+                        loadingText = null; loadingActions = null
+                        destroyWebView(view)
                         status.text = "$accountLabel | Halaman berhenti berulang, tidak dimuat ulang otomatis. Kembali ke daftar lalu buka lagi."
                         status.contentDescription = status.text
                         showDisconnect("belum-pasti")
@@ -3726,7 +3785,7 @@ open class SlotActivity : Activity() {
                 handler.post {
                     webWrap?.let { root.removeView(it) }
                     webWrap = null; loadingOverlay = null; loadingText = null; loadingActions = null
-                    runCatching { view.destroy() }; web = null
+                    destroyWebView(view)
                     status.text = "$accountLabel | Halaman berhenti, memuat ulang…"
                     status.contentDescription = status.text
                     // Gerbang terkunci lagi: verifikasi ulang dulu,
@@ -3737,12 +3796,18 @@ open class SlotActivity : Activity() {
                 return true
             }
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                pageLoading = true
+                pageLoading = true; mainFrameError = false
                 lastHost = Uri.parse(url).host?.lowercase() ?: lastHost
                 showLoading("Memuat halaman ${a.label}…")
             }
             override fun onPageFinished(view: WebView, url: String) {
                 pageLoading = false
+                // Halaman error main-frame: jangan hideDisconnect,
+                // jangan marker hidup, jangan jadwal kuota/avatar.
+                if (mainFrameError) {
+                    report("Belum dicek")
+                    return
+                }
                 // Logout/ganti exit: instance WebView lama dihancurkan,
                 // jangan tampilkan sesi/akun lama berkedip.
                 if (isLogoutPath(url)) {
@@ -3850,8 +3915,7 @@ open class SlotActivity : Activity() {
             AppLog.add(this, "INFO", "halaman", a.id,
                 "refresh-alasan: " + if (restored) "pulihkan-state"
                 else if (hadState) "proses-mati-pulih-gagal-cold" else "cold-pertama" +
-                " routing=" + routingKey(a.id, a.type, a.host, a.port)
-                    .substringBefore("|") + " exit-sendiri")
+                " routing=exit-sendiri")
             if (!restored) w.loadUrl(HOME)
             handler.removeCallbacks(approve)
             handler.postDelayed(approve, 5000)
@@ -4178,6 +4242,7 @@ open class SlotActivity : Activity() {
                 loadingText = null; loadingActions = null
                 runCatching { web?.destroy() }; web = null
                 account = effectiveNow; accountLabel = effectiveNow.label
+                AppLog.noteLabel(effectiveNow.label)
                 setTaskTitle(accountLabel)
                 exitGateGeneration++; lastExit = null
                 if (effectiveNow.type == "none") {
@@ -4191,6 +4256,7 @@ open class SlotActivity : Activity() {
             // Label saja berubah: ikut tanpa reload.
             if (effectiveNow.label != accountLabel) {
                 account = effectiveNow; accountLabel = effectiveNow.label
+                AppLog.noteLabel(effectiveNow.label)
                 setTaskTitle(accountLabel)
             }
         }
@@ -4353,9 +4419,17 @@ open class SlotActivity : Activity() {
         // Slot ditutup user/sistem di tengah cek: finalisasi sekarang,
         // jangan tinggalkan kartu "jalan" dan antrian bulk macet.
         if (unlockPhase != 0 && !unlockFinalDone) unlockFinish("belum-jelas")
+        // Semua callback handler + forwarder berhenti di sini:
+        // tidak ada polling/dial nyangkut sesudah activity mati.
+        handler.removeCallbacksAndMessages(null)
+        forwarder?.close(); forwarder = null
+        filePathCallback?.let { runCatching { it.onReceiveValue(null) } }
+        filePathCallback = null; fileCallbackAccountId = ""
         runCatching { CookieManager.getInstance().flush() }
-        web?.let { saveWebState(it); it.stopLoading(); it.destroy() }
+        web?.let { saveWebState(it); destroyWebView(it) }
         web = null
+        webWrap?.let { runCatching { root.removeView(it) } }
+        webWrap = null
         downloadReceiver?.let { runCatching { unregisterReceiver(it) } }
         super.onDestroy()
     }

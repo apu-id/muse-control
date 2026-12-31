@@ -82,6 +82,15 @@ object AppLog {
     fun identityKey(c: Context, account: String): String =
         identityKeyForLog(account, identitySalt(c))
 
+    // Label akun dikenal (didaftarkan UI/slot): disamarkan saat
+    // log ditulis, bukan cuma saat ekspor. Label = data user.
+    private val knownLabels =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    fun noteLabel(label: String) {
+        val l = label.trim()
+        if (l.length >= 2) knownLabels.add(l)
+    }
+
     @Volatile private var lastKey = ""
     @Volatile private var lastAt = 0L
     fun add(c: Context, level: String, tag: String, account: String, message: String) {
@@ -96,7 +105,9 @@ object AppLog {
                 if (f.length() > MAX) { old(c).delete(); f.renameTo(old(c)) }
                 val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS"))
                 // Kunci identitas mentah tidak masuk file log: hash pendek saja.
-                current(c).appendText("$time\t$level\t$tag\t${identityKey(c, account)}\t${redact(message)}\n")
+                val labels = synchronized(knownLabels) {
+                    knownLabels.toList() }
+                current(c).appendText("$time\t$level\t$tag\t${identityKey(c, account)}\t${redact(redactKnownLabels(message, labels))}\n")
             }
         }
     }
