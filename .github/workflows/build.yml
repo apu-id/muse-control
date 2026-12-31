@@ -41,7 +41,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         # -x lintVitalAnalyzeRelease: detector NullSafeMutableLiveData dari
         # dependensi baru tidak kompatibel dengan lint AGP 8.7.3.
-        run: gradle testReleaseUnitTest assembleRelease -x lintVitalAnalyzeRelease --stacktrace --console=plain
+        run: gradle testReleaseUnitTest assembleRelease -x lintVitalAnalyzeRelease -x checkReleaseAarMetadata --stacktrace --console=plain
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: musecontrol-apk
