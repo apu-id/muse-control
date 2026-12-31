@@ -16,10 +16,16 @@ const val FORWARDER_MAX_HANDLES = 64
 const val FORWARDER_HEAD_TIMEOUT_MS = 10_000
 const val FORWARDER_PIPE_IDLE_TIMEOUT_MS = 300_000
 
+/** Utama + cadangan (kalau ada). Strict TIDAK membuang cadangan:
+ *  cadangan tetap lewat proxy (fail-closed bila semua gagal,
+ *  tidak pernah fallback internet langsung). Murni buat tes. */
+fun forwarderProxies(a: Account): List<ProxySpec> = listOfNotNull(
+    ProxySpec(a.type, a.host, a.port, a.user, a.pass, a.path),
+    parseProxy(a.backup)?.takeIf { it.type != "none" })
+
 /** Loopback CONNECT proxy that only ever dials the upstream proxy (fail-closed). */
 class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch: (Int) -> Unit = {}) {
-    private val proxies = listOfNotNull(ProxySpec(a.type, a.host, a.port, a.user, a.pass, a.path),
-        parseProxy(a.backup)?.takeIf { it.type != "none" && !a.strict })
+    private val proxies = forwarderProxies(a)
     private val failover = Failover(proxies.size, onSwitch)
     val onBackup: Boolean get() = failover.active == 1
     @Volatile var blocked = false
@@ -204,8 +210,8 @@ class Forwarder(a: Account, private val onError: (String) -> Unit = {}, onSwitch
             thread(isDaemon = true) { pipe(s, client) }
             pipe(client, s)
         } catch (e: Exception) {
-            onError(e.javaClass.simpleName + (e.message?.let { ": " + it.replace(Regex("k=[^&\\s]+"), "k=***")
-                .replace(Regex("(?i)(proxy-authorization:\\s*basic\\s+)\\S+"), "$1***") } ?: ""))
+            // Log kelas exception saja: pesan bisa bawa host/token.
+            onError(e.javaClass.simpleName)
             runCatching { client.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray()) }
             runCatching { client.close() }
             runCatching { up?.close() }

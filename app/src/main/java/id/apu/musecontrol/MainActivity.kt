@@ -2169,7 +2169,7 @@ class MainActivity : ComponentActivity() {
                                 runCatching { getSystemService(
                                     android.app.NotificationManager::class.java)
                                     .cancel(doneNotifyTag(a.id), doneNotifyId(a.id)) }
-                                Slots.reset(this@MainActivity, a.id)
+                                Slots.reset(this@MainActivity, a.id, purgeProfile = true)
                                 setFlag("auto_${a.id}", false); editing = null },
                                 Modifier.heightIn(min = 48.dp)) {
                                 Text("Hapus", color = MaterialTheme.colorScheme.error) } },

@@ -47,6 +47,13 @@ object Slots {
     // Generasi assignment per slot: naik tiap slot ganti akun/
     // konfigurasi, marker renderer + antre buka terikat ini.
     private val generations = mutableMapOf<Int, Int>()
+    // Kill evict tertunda per slot: bisa dibatalkan kalau slot
+    // dibuka lagi sebelum 900ms lewat (pemilik baru/lama sama).
+    private val pendingEvictKills = mutableMapOf<Int, Runnable>()
+    private fun cancelPendingEvictKill(slot: Int) {
+        pendingEvictKills.remove(slot)?.let {
+            mainHandler.removeCallbacks(it) }
+    }
     private var lastTrimEvictElapsed = 0L
     private var persistCounter = 0
     /** Generasi persisten per akun buat validasi tap notifikasi:
@@ -211,11 +218,29 @@ object Slots {
                     ?.groupValues?.get(1)?.toIntOrNull() }.toSet()
     /** Evict: minta slot flush cookie/state dulu (file marker
      *  dipoll watch SlotActivity), baru kill tertunda. */
-    private fun evictKill(context: Context, slot: Int, id: String) {
+    private fun evictKill(context: Context, slot: Int, id: String,
+                          generation: Int) {
         runCatching { File(context.filesDir, "flush_request_$id")
             .writeText(System.currentTimeMillis().toString()) }
-        mainHandler.postDelayed({
-            synchronized(lock) { kill(context, ":slot$slot") } }, 900)
+        cancelPendingEvictKill(slot)
+        lateinit var task: Runnable
+        task = Runnable {
+            synchronized(lock) {
+                if (pendingEvictKills[slot] === task)
+                    pendingEvictKills.remove(slot)
+                // Slot sudah ganti pemilik/generasi selama 900ms:
+                // kill basi batal, pemilik baru tidak ikut mati.
+                // Assignment kosong = evict memang melepas slot.
+                val cur = used[slot]?.let {
+                    Account.from(JSONObject(it)).id }
+                if (cur == null ||
+                        (cur == id &&
+                            (generations[slot] ?: 0) == generation))
+                    kill(context, ":slot$slot")
+            }
+        }
+        pendingEvictKills[slot] = task
+        mainHandler.postDelayed(task, 900)
     }
     private fun kill(context: Context, suffix: String) {
         val am = context.getSystemService(ActivityManager::class.java)
@@ -229,17 +254,44 @@ object Slots {
     }
 
     /** Stops the slot of one account so it starts fresh next time. */
-    fun reset(context: Context, id: String) = synchronized(lock) {
+    fun reset(context: Context, id: String,
+              purgeProfile: Boolean = false) = synchronized(lock) {
         cancelPendingFor(id)
         Avatars.cancelPending(context, id, "hapus-akun")
         cleanBootIfNeeded(context)
         purgeAccountFiles(context, id)
         val slot = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == id }?.key
-        if (slot != null) { kill(context, ":slot$slot")
+        if (slot != null) { cancelPendingEvictKill(slot)
+            kill(context, ":slot$slot")
             used.remove(slot); generations.remove(slot) }
+        // Hapus akun: profil WebView/draf/cache upload akun ini
+        // ikut dibuang, tapi sesudah proses slot benar-benar
+        // mati (file profil tidak dihapus di bawah proses hidup).
+        if (purgeProfile) scheduleProfilePurge(context, id, slot)
         persistAssignments(context)
         AppLog.add(context, "INFO", "slot", id,
             "slot ${slot ?: -1} dihentikan, assignment dibuang")
+    }
+
+    private fun scheduleProfilePurge(context: Context, id: String,
+                                     slot: Int?, tries: Int = 0) {
+        mainHandler.postDelayed({
+            val alive = slot != null &&
+                slot in aliveSlotProcesses(context)
+            if (alive && tries < 10) {
+                scheduleProfilePurge(context, id, slot, tries + 1)
+                return@postDelayed
+            }
+            if (alive) return@postDelayed // jangan hapus di bawah proses hidup
+            val base = context.filesDir.parentFile
+            runCatching { base?.let {
+                File(it, "app_webview_acc_$id").deleteRecursively() } }
+            runCatching { base?.let {
+                File(it, "app_webview/acc_$id").deleteRecursively() } }
+            runCatching { File(context.filesDir, "draft_$id").delete() }
+            runCatching { File(context.cacheDir,
+                "upload_clean/$id").deleteRecursively() }
+        }, 1000)
     }
 
     /** Kills one account's slot but keeps the assignment, so the next open restarts that same task. */
@@ -252,6 +304,7 @@ object Slots {
         purgeAccountFiles(context, id)
         val slot = used.entries.firstOrNull { Account.from(org.json.JSONObject(it.value)).id == id }?.key
             ?: return@synchronized
+        cancelPendingEvictKill(slot)
         kill(context, ":slot$slot"); persistAssignments(context)
         AppLog.add(context, "INFO", "slot", id, "slot $slot dihentikan")
     }
@@ -382,15 +435,18 @@ object Slots {
      *  beneran, cookie/sesi di disk tetap, BUKAN logout diam-diam. */
     fun suspendExcess(context: Context, newMax: Int,
                       openedId: String? = null) = synchronized(lock) {
-        val order = aliveIds()
+        // Basis sama trim(): semua assignment, bukan marker-alive
+        // saja; assignment tanpa marker tetap makan slot.
+        val order = used.values.map {
+            Account.from(JSONObject(it)).id }
         val opened = openedId ?: order.maxByOrNull { Recent.at(context, it) }
         val protected = protectedIds(context, order)
         for (id in slotEvictIdsProtected(order, opened ?: "", protected, newMax)) {
             val slot = used.entries.firstOrNull {
                 Account.from(org.json.JSONObject(it.value)).id == id }?.key ?: continue
             cancelPendingFor(id)
-            evictKill(context, slot, id); used.remove(slot)
-            generations.remove(slot)
+            evictKill(context, slot, id, generations[slot] ?: 0)
+            used.remove(slot); generations.remove(slot)
             purgeAccountFiles(context, id)
             AppLog.add(context, "INFO", "slot", id,
                 "Ditangguhkan (slider turun), sesi tetap, bukan logout")
@@ -414,7 +470,8 @@ object Slots {
             val slot = used.entries.firstOrNull {
                 Account.from(org.json.JSONObject(it.value)).id == evictId }?.key ?: continue
             cancelPendingFor(evictId)
-            evictKill(context, slot, evictId); used.remove(slot)
+            evictKill(context, slot, evictId,
+                generations[slot] ?: 0); used.remove(slot)
             generations.remove(slot)
             purgeAccountFiles(context, evictId)
             AppLog.add(context, "WARN", "slot", evictId,
@@ -434,7 +491,7 @@ object Slots {
             val id = Account.from(org.json.JSONObject(data)).id
             generations[slot] = (generations[slot] ?: 0) + 1
             purgeAccountFiles(context, id)
-            evictKill(context, slot, id)
+            evictKill(context, slot, id, generations[slot] ?: 0)
         }
         persistAssignments(context)
     }
@@ -470,6 +527,9 @@ object Slots {
             exitConfigKey(sameAccount) == exitConfigKey(a) &&
             slot != null && slot in aliveProcs
         if (slot == null) slot = classes.indices.firstOrNull { it !in used } ?: used.keys.first()
+        // Slot dibuka (lagi) sekarang: kill evict tertunda buat
+        // slot ini batal, jangan bunuh pemilik yang baru buka.
+        cancelPendingEvictKill(slot)
         if (!reuse) {
             val evicted = used[slot]?.let { Account.from(org.json.JSONObject(it)).id }
             if (evicted != null) AppLog.add(context, "INFO", "slot", evicted, "slot $slot didaur ulang")
@@ -497,7 +557,8 @@ object Slots {
             val evictSlot = used.entries.firstOrNull {
                 Account.from(org.json.JSONObject(it.value)).id == evictId }?.key ?: continue
             cancelPendingFor(evictId)
-            evictKill(context, evictSlot, evictId); used.remove(evictSlot)
+            evictKill(context, evictSlot, evictId,
+                generations[evictSlot] ?: 0); used.remove(evictSlot)
             generations.remove(evictSlot)
             purgeAccountFiles(context, evictId)
             AppLog.add(context, "INFO", "slot", evictId,

@@ -83,7 +83,8 @@ object QuotaCache {
             val v = f.readLines()
             // Format lama baris kurang / checkedAt rusak: migrasi
             // toleran, umur tidak diketahui bukan crash/angka karangan.
-            QuotaInfo(v[0].trim().toInt().coerceIn(0, 100),
+            QuotaInfo(validPercentUsed(v[0].trim().toInt())
+                    ?: return@runCatching null,
                 v.getOrElse(1) { "" }, v.getOrElse(2) { "" },
                 quotaLegacyCheckedAt(v.getOrNull(3)),
                 v.getOrElse(4) { "" },

@@ -83,10 +83,14 @@ object Transfer {
         for (a in parsed.accounts) {
             val e = extras.optJSONObject(a.id) ?: continue
             e.optJSONObject("quota")?.let { q ->
-                QuotaCache.save(c, a.id, QuotaInfo(
-                    q.optInt("percentUsed", -1).coerceIn(0, 100),
-                    q.optString("reset").take(48), q.optString("tier").take(24),
-                    q.optLong("checkedAt"), q.optString("additional").take(64))); quota++
+                // Persen di luar 0..100 = data impor rusak: kuota
+                // ditolak, bukan di-coerce jadi angka karangan.
+                validPercentUsed(q.optInt("percentUsed", -1))?.let { pct ->
+                    QuotaCache.save(c, a.id, QuotaInfo(
+                        pct,
+                        q.optString("reset").take(48), q.optString("tier").take(24),
+                        q.optLong("checkedAt"), q.optString("additional").take(64))); quota++
+                }
             } ?: e.optString("quotaReason").takeIf { it.isNotEmpty() }?.let {
                 QuotaCache.saveReason(c, a.id, it)
             }
