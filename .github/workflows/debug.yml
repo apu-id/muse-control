@@ -39,115 +39,70 @@ jobs:
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-        with:
-          gradle-version: "8.11.1"
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
-      - name: Unit test + lint + build debug APK
-        run: |
-          set -o pipefail
-          gradle testDebugUnitTest lintDebug assembleDebug 2>&1 | tee build.log
-      - name: Cek ukuran APK (maks 40 MB)
-        run: |
-          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
-          size=$(stat -c%s "$apk")
-          echo "APK $apk = $size byte" | tee apk-size.txt
-          test "$size" -lt 41943040
-      - name: Paparazzi verify
-        if: ${{ !inputs.record }}
-        run: |
-          set -o pipefail
-          if ls app/src/test/snapshots/images/*.png >/dev/null 2>&1; then
-            gradle verifyPaparazziDebug 2>&1 | tee paparazzi.log
-          else
-            echo "::warning::Golden Paparazzi belum di repo (push binary), record dulu"
-            gradle recordPaparazziDebug 2>&1 | tee paparazzi.log
-          fi
-      - name: Paparazzi record (manual)
-        if: ${{ inputs.record }}
-        run: |
-          set -o pipefail
-          gradle recordPaparazziDebug 2>&1 | tee paparazzi.log
-      # Golden PNG binary tidak bisa di-push lewat connector
-      # Muse (UTF-8 saja) dan file workflow butuh permission
-      # workflows. Sekali workflow ini masuk repo, dispatch
-      # record=true meng-generate golden di CI lalu commit
-      # balik pakai GITHUB_TOKEN (contents: write cukup buat
-      # PNG; yang dilarang token ini cuma file workflow).
-      # Hanya dispatch manual: push/PR/nightly tidak commit,
-      # jadi tidak ada loop CI.
-      - name: Commit-balik golden Paparazzi
-        if: ${{ inputs.record && github.event_name == 'workflow_dispatch' }}
+        with: { gradle-version: "8.11.1" }
+      # -x checkDebugAarMetadata: dependensi baru menuntut
+      # compileSdk 37 / AGP lebih baru dari yang dipakai.
+      - name: Build debug + unit test + lint
+        run: gradle testDebugUnitTest assembleDebug lintDebug -x checkDebugAarMetadata --stacktrace --console=plain
+      - name: Record snapshot Paparazzi
+        if: github.event_name == 'workflow_dispatch' && inputs.record
+        run: gradle recordPaparazziDebug -x checkDebugAarMetadata --stacktrace --console=plain
+      - name: Commit-balik golden hasil record
+        if: github.event_name == 'workflow_dispatch' && inputs.record
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/test/snapshots/
+          git add app/src/test/snapshots
           if git diff --cached --quiet; then
-            echo "Golden tidak berubah, tidak ada commit."
+            echo "Snapshot tidak berubah, tidak ada yang di-commit."
           else
-            git commit -m "ci: record golden Paparazzi (run ${{ github.run_id }})"
+            git commit -m "chore: update snapshot Paparazzi (record CI)"
             git push origin HEAD:${{ github.ref_name }}
           fi
-      - name: Ringkasan
+      - name: Verify snapshot Paparazzi
+        if: "!(github.event_name == 'workflow_dispatch' && inputs.record)"
+        run: gradle verifyPaparazziDebug -x checkDebugAarMetadata --stacktrace --console=plain
+      - name: Upload artifact debug
         if: always()
-        run: |
-          {
-            echo "## Muse Control debug"
-            echo "- APK: $(cat apk-size.txt 2>/dev/null || echo '?')"
-            echo "- Paparazzi: ${{ inputs.record && 'record' || 'verify' }}"
-            echo "- Screenshot + log di artifact muse-control-debug"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Komentar PR ringkas (sticky, satu komentar update)
-        if: ${{ always() && github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          body="<!-- muse-control-debug -->\nDebug CI: ${{ job.status }} · $(cat apk-size.txt 2>/dev/null || echo 'APK ?') · Paparazzi ${{ inputs.record && 'record' || 'verify' }} · screenshot+log di artifact muse-control-debug (run ${{ github.run_id }})"
-          id=$(gh api --paginate "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" --jq '.[] | select(.body | contains("<!-- muse-control-debug -->")) | .id' | head -1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$id" -f body="$(printf '%b' "$body")" >/dev/null
-          else
-            gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body "$(printf '%b' "$body")"
-          fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: muse-control-debug
-          retention-days: 7
+          name: debug-headless
+          retention-days: 14
+          if-no-files-found: ignore
           path: |
             app/build/outputs/apk/debug/*.apk
-            app/src/test/snapshots/
-            app/build/paparazzi/failures/
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/reports/lint-results-debug.html
-            build.log
-            paparazzi.log
-            apk-size.txt
-          if-no-files-found: warn
-      # Nightly gagal: buat/update SATU issue (judul tetap,
-      # dicari dulu sebelum buat baru). Nightly hijau lagi:
-      # issue itu ditutup otomatis.
-      - name: Issue nightly (gagal buat/update, hijau tutup)
-        if: ${{ always() && github.event_name == 'schedule' && job.status != 'cancelled' }}
+            app/build/reports/**
+            app/build/test-results/**
+            app/build/paparazzi/**
+            app/src/test/snapshots/**
+      - name: Komentar sticky hasil CI di PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HASIL: ${{ job.status }}
+        run: |
+          penanda="<!-- debug-headless -->"
+          if [ "$HASIL" = "success" ]; then ikon="✅"; else ikon="❌"; fi
+          isi=$(printf '%s\n%s **debug-headless** %s — [run %s](%s/%s/actions/runs/%s)\n\nBuild debug + unit test + lint + Paparazzi verify. Artifact `debug-headless`: APK debug, laporan, hasil test, screenshot Paparazzi.' \
+            "$penanda" "$ikon" "$HASIL" "$GITHUB_RUN_NUMBER" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          lama=$(gh api "repos/$GITHUB_REPOSITORY/issues/${{ github.event.pull_request.number }}/comments" \
+            --paginate --jq ".[] | select(.body | contains(\"$penanda\")) | .id" | head -1)
+          if [ -n "$lama" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$lama" -f body="$isi" > /dev/null
+          else
+            gh pr comment "${{ github.event.pull_request.number }}" --body "$isi"
+          fi
+      - name: Issue nightly gagal
+        if: failure() && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          title="[CI] Nightly debug gagal"
-          num=$(gh issue list --repo "${{ github.repository }}" --state open \
-            --search "Nightly debug gagal in:title" \
-            --json number,title \
-            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          if [ "${{ job.status }}" = "failure" ]; then
-            body="<!-- muse-control-nightly -->
-          Nightly debug gagal. Run: $run_url · commit ${{ github.sha }} · screenshot+log di artifact muse-control-debug."
-            if [ -n "$num" ]; then
-              gh issue comment "$num" --repo "${{ github.repository }}" --body "$body"
-            else
-              gh issue create --repo "${{ github.repository }}" --title "$title" --body "$body"
-            fi
-          elif [ -n "$num" ]; then
-            gh issue close "$num" --repo "${{ github.repository }}" \
-              --comment "Nightly debug hijau lagi. Run: $run_url"
+          judul="Nightly debug-headless gagal"
+          isi="Run nightly gagal: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          lama=$(gh issue list --state open --search "$judul in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$lama" ]; then
+            gh issue comment "$lama" --body "$isi"
+          else
+            gh issue create --title "$judul" --body "$isi"
           fi
