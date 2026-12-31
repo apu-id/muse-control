@@ -74,7 +74,7 @@ android {
         unitTests.all { it.systemProperty("robolectric.dependency.repo.id", "central") }
     }
 }
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } } dependencies {
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }; dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.01.01"))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
