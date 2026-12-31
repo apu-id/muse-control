@@ -25,19 +25,25 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
         with: { gradle-version: "8.11.1" }
-      # Signing gagal tertutup: secret kosong = rilis BATAL.
-      # Tidak ada fallback debug keystore di rilis.
-      - name: Siapkan keystore permanen (wajib)
+      # Verdict Regsi 31 Des 2026: rilis debug-signed kayak .18
+      # biar update mulus. Secret kosong = fallback debug +
+      # warning, bukan batal. Signing permanen tetap utang
+      # sebelum stable; kalau secret diisi, otomatis permanen.
+      # Cache debug keystore sama dengan build.yml biar tanda
+      # tangan konsisten antar-rilis.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - name: Siapkan keystore permanen (opsional)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ]; then
-            echo "::error::Secret KEYSTORE_B64/KEYSTORE_PASS kosong. Rilis dibatalkan (signing gagal tertutup, tanpa fallback debug). Isi secret signing permanen dulu (README bagian Signing rilis)."
-            exit 1
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musecontrol.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/musecontrol.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret KEYSTORE_B64/KEYSTORE_PASS kosong, APK rilis ini ditandatangani debug keystore (verdict Regsi, kayak .18)."
           fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musecontrol.jks"
-          echo "KEYSTORE_FILE=$RUNNER_TEMP/musecontrol.jks" >> "$GITHUB_ENV"
       - run: gradle testReleaseUnitTest assembleRelease
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
@@ -52,6 +58,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Idempoten: tag bisa dibuat lewat UI Release (release
+          # sudah ada) atau push tag (release belum ada).
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Muse Control $GITHUB_REF_NAME" \
-            --generate-notes
+            --generate-notes \
+          || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
