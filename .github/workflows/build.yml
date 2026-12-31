@@ -34,8 +34,16 @@ jobs:
           else
             echo "::warning::Secret KEYSTORE_B64 kosong, APK build ini ditandatangani debug keystore."
           fi
-      - run: gradle testReleaseUnitTest assembleRelease
+      - name: Unit test + build release APK
         env:
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        # -x lintVitalAnalyzeRelease: detector NullSafeMutableLiveData dari
+        # dependensi baru tidak kompatibel dengan lint AGP 8.7.3.
+        run: gradle testReleaseUnitTest assembleRelease -x lintVitalAnalyzeRelease --stacktrace --console=plain
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: muse-control-apk, path: app/build/outputs/apk/release/*.apk, retention-days: 7 }
+        with:
+          name: musecontrol-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 14
