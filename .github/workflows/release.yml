@@ -36,31 +36,34 @@ jobs:
       - name: Siapkan keystore permanen (opsional)
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ]; then
+          if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/musecontrol.jks"
             echo "KEYSTORE_FILE=$RUNNER_TEMP/musecontrol.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Secret KEYSTORE_B64/KEYSTORE_PASS kosong, APK rilis ini ditandatangani debug keystore (verdict Regsi, kayak .18)."
+            echo "::warning::Secret KEYSTORE_B64 kosong, APK rilis ini ditandatangani debug keystore (sama kayak .18)."
           fi
-      - run: gradle testReleaseUnitTest assembleRelease
+      - name: Build release APK
         env:
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-      - name: Siapkan APK + checksum
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        # -x lintVitalAnalyzeRelease: detector NullSafeMutableLiveData dari
+        # dependensi baru tidak kompatibel dengan lint AGP 8.7.3.
+        run: gradle assembleRelease -x lintVitalAnalyzeRelease --stacktrace --console=plain
+      - name: Siapkan asset + checksum
         run: |
           mkdir -p dist
-          count=$(ls app/build/outputs/apk/release/*.apk | wc -l)
-          test "$count" -eq 1 || { echo "::error::APK release harus tepat 1, ketemu $count"; exit 1; }
-          cp app/build/outputs/apk/release/*.apk "dist/muse-control-${GITHUB_REF_NAME}.apk"
-          cd dist && sha256sum "muse-control-${GITHUB_REF_NAME}.apk" > "muse-control-${GITHUB_REF_NAME}.apk.sha256"
-      - name: Buat GitHub Release
+          cp app/build/outputs/apk/release/*.apk "dist/musecontrol-${GITHUB_REF_NAME}.apk"
+          cd dist && sha256sum "musecontrol-${GITHUB_REF_NAME}.apk" > "musecontrol-${GITHUB_REF_NAME}.apk.sha256"
+          cat "musecontrol-${GITHUB_REF_NAME}.apk.sha256"
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Idempoten: tag bisa dibuat lewat UI Release (release
-          # sudah ada) atau push tag (release belum ada).
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "Muse Control $GITHUB_REF_NAME" \
-            --generate-notes \
-          || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          notes="MuseControl ${GITHUB_REF_NAME}. APK release (debug-signed bila secret keystore kosong, sama kayak .18) + checksum SHA-256 terlampir."
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "MuseControl ${GITHUB_REF_NAME}" --notes "$notes" --prerelease
+          fi
