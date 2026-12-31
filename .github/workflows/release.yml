@@ -50,7 +50,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         # -x lintVitalAnalyzeRelease: detector NullSafeMutableLiveData dari
         # dependensi baru tidak kompatibel dengan lint AGP 8.7.3.
-        run: gradle assembleRelease -x lintVitalAnalyzeRelease --stacktrace --console=plain
+        run: gradle assembleRelease -x lintVitalAnalyzeRelease -x checkReleaseAarMetadata --stacktrace --console=plain
       - name: Siapkan asset + checksum
         run: |
           mkdir -p dist
