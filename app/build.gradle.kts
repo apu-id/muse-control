@@ -71,7 +71,7 @@ android {
         unitTests.isIncludeAndroidResources = true
         // Robolectric butuh akses internet buat unduh android-all;
         // di CI tersedia. Tanpa ini test Robolectric gagal load.
-        unitTests.all { it.systemProperty("robolectric.dependency.repo.id", "central") }
+        unitTests.all { it.systemProperty("robolectric.dependency.repo.id", "central"); if (!it.name.contains("Paparazzi")) it.filter.excludeTestsMatching("id.apu.musecontrol.ScreenshotTest") }
     }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }; dependencies {
